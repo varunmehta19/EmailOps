@@ -6,7 +6,8 @@
 - Task 95 is in checkpoint `ff63670` with 203 passing tests. It adds `build_extraction_prompt(email, timezone_name=user.timezone)`, which prepares separate system instructions and email JSON. The response schema comes directly from `TaskExtractionResult`.
 - Task 96 is in checkpoint `cf96858` with 225 passing tests. It adds a Gemini extractor with structured response validation, retry handling, and configurable pacing.
 - Task 97 is in checkpoint `fd74487` with 244 passing tests. It gates every extraction on a repository-approved synthetic email fixture.
-- Task 98 records Gemini processing outcomes and provider-reported token counts.
+- Task 98 is in checkpoint `85ff06a` with 248 passing tests. It records Gemini processing outcomes and provider-reported token counts.
+- Task 99 adds permanent end-to-end extraction contract tests using synthetic email and mocked Gemini HTTP.
 
 ## Task 95 decisions
 
@@ -44,7 +45,13 @@
 - Synthetic runs use application logs because the existing database processing log requires a mailbox email row. Retention and routing follow the caller's Python logging configuration.
 - **248 tests passed**, including four new logging cases and all six MySQL integration tests. The complete suite ran in CMD with the existing `.venv` and an approved temporary directory. Gemini verification used mocks, `pip check` passed, and Alembic found no schema drift.
 
+## Task 99 verification and limitations
+
+- Six new cases cover HTML and quoted context, local date anchoring, multiple typed tasks, uncertain ownership, empty task lists, separation of email text from system instructions, and invalid responses that must fail without retry.
+- **254 tests passed**, including all six MySQL integration tests. The full suite ran in CMD with the existing `.venv` and an approved temporary directory.
+- The tests exercise the real SDK through an in-memory HTTP mock. Expected replies are scripted, so these tests verify the application contract. Model accuracy remains pending live synthetic evaluation.
+
 ## Pending work
 
-- Task 99 adds permanent extraction tests.
-- Tasks 100–109 remain pending, including synthetic model verification and evaluation, prompt and model tuning, final integration checks, documentation, publication, and the Phase 2 handover.
+- Task 100 is live Gemini verification through the safety gate. It requires user-approved synthetic fixture content before any provider request.
+- Tasks 101–109 remain pending, including the labelled synthetic dataset, evaluation, tuning, final integration checks, documentation, publication, and the Phase 2 handover.
