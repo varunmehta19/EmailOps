@@ -10,7 +10,8 @@
 - Task 99 is in checkpoint `36ec78d` with 254 passing tests. It adds permanent end-to-end extraction contract tests using synthetic email and mocked Gemini HTTP.
 - Task 100 is in checkpoint `bcde31c` with 255 passing tests. It verified live Gemini extraction with the user-approved `task100-qa-handoff` fixture.
 - Task 101 is in checkpoint `3dabe40` with 307 passing tests. It adds the versioned 50-email labelled synthetic evaluation corpus.
-- Task 102 adds an offline evaluator for saved extraction results.
+- Task 102 is in checkpoint `2654751` with 316 passing tests. It adds an offline evaluator for saved extraction results.
+- Task 103 establishes the initial live baseline on all 50 approved synthetic emails.
 
 ## Task 95 decisions
 
@@ -74,9 +75,19 @@
 - A missing prediction is tracked separately from an explicit empty task list. Missing tasks count against recall. Undefined metrics use `null`. Matching can recognize a reworded title when its action quote matches, but meaning alone is beyond the lexical matcher. Review unmatched cases for equivalent wording during evaluation.
 - **316 permanent tests passed**, including nine new evaluator tests. The suite ran in CMD with the existing `.venv` and mocked provider calls. Task 102 verification used scripted predictions.
 
+## Task 103 initial accuracy baseline
+
+- On December 11, 2026, `gemini-3.5-flash-lite` returned 50 schema-valid results. Each request used the exact context in the approved review bundle with SHA-256 `2aaec4d907880ca04449de3e5319290e013203a313068d277391d97b08122eb4`. Reference labels stayed local. Seven HTTP 503 responses were retried successfully, for 57 request attempts and 50 completed cases.
+- The evaluator matched 42 tasks, with two false positives and two false negatives. Precision, recall, and F1 were each **95.45%**. **39/50 cases (78%)** matched exactly, including **12/12** no-task cases.
+- On the 42 matched tasks, owner and due date each scored **39/42**, priority **42/42**, and review flag **37/42**. The owner differences were name versus email address. Date errors came from a missing timezone, a midnight boundary, and an undated quote. Review flag misses included ambiguous ownership, unresolved dates, and a pending conditional action.
+- Manual review found that “Proceed with staging review” and the reference “Review the staging plan” describe the same action, though the lexical evaluator counted a miss and an extra. In the revised export case, Gemini returned the deadline change as the task rather than the underlying export. The published metrics retain the evaluator's original scoring.
+- Gemini reported **65,693 input tokens**, **5,041 candidate output tokens**, and **70,734 total tokens** across the 50 successful responses. The seven HTTP failures supplied no token counts.
+- Reproduce the scores with `.venv\Scripts\python.exe -B -m app.extraction_evaluation data/synthetic_emails/task103_predictions.json`. The saved predictions are synthetic. To recreate fixture text for a future authorised live run, serialize only each version 1 case's `email_context` as UTF-8 JSON with two-space indentation, unescaped Unicode, and a final LF, then let the gate verify its registered digest.
+- **317 permanent tests passed**, including the new test that checks all 50 registered digests against the canonical email contexts.
+
 ## Pending work
 
-- Task 103 is the initial accuracy evaluation. Tasks 104–109 remain pending, including tuning, final integration checks, documentation, publication, and the Phase 2 handover.
+- Task 104 is prompt tuning. Tasks 105–109 remain pending, including model comparison, final integration checks, documentation, publication, and the Phase 2 handover.
 
 ## Mandatory approval before Phase 3
 

@@ -1,0 +1,762 @@
+{
+  "named-deadline": {
+    "tasks": [
+      {
+        "title": "Review the trial packet",
+        "owner": "Alex",
+        "due_date": "2026-12-14",
+        "priority": "normal",
+        "evidence": {
+          "task": "Alex, review the trial packet by 14 December 2026.",
+          "owner": "Alex",
+          "deadline": "14 December 2026",
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "high-priority": {
+    "tasks": [
+      {
+        "title": "Rerun the sample build checks",
+        "owner": "Lee",
+        "due_date": "2026-12-11",
+        "priority": "high",
+        "evidence": {
+          "task": "rerun the sample build checks today.",
+          "owner": "Lee",
+          "deadline": "today",
+          "priority": "high"
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "low-priority": {
+    "tasks": [
+      {
+        "title": "Archive the staging notes",
+        "owner": "Alex",
+        "due_date": null,
+        "priority": "low",
+        "evidence": {
+          "task": "Alex, archive the staging notes.",
+          "owner": "Alex",
+          "deadline": null,
+          "priority": "This is low priority."
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "subject-only": {
+    "tasks": [
+      {
+        "title": "Publish the mock release notes",
+        "owner": "lee@example.invalid",
+        "due_date": "2026-12-14",
+        "priority": "normal",
+        "evidence": {
+          "task": "Lee, please publish the mock release notes by Monday, 14 December 2026",
+          "owner": "Lee",
+          "deadline": "Monday, 14 December 2026",
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "unknown-recipient": {
+    "tasks": [
+      {
+        "title": "Archive the practice checklist",
+        "owner": null,
+        "due_date": null,
+        "priority": "normal",
+        "evidence": {
+          "task": "Please archive the practice checklist.",
+          "owner": null,
+          "deadline": null,
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "direct-address": {
+    "tasks": [
+      {
+        "title": "Edit the mock report",
+        "owner": "Alex",
+        "due_date": "2026-12-12",
+        "priority": "normal",
+        "evidence": {
+          "task": "Could you edit the mock report tomorrow?",
+          "owner": "Could you",
+          "deadline": "tomorrow",
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "sender-commitment": {
+    "tasks": [
+      {
+        "title": "Upload the practice demo",
+        "owner": "Robin",
+        "due_date": "2026-12-17",
+        "priority": "normal",
+        "evidence": {
+          "task": "I will upload the practice demo on 17 December 2026.",
+          "owner": "I",
+          "deadline": "17 December 2026",
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "group-ambiguous": {
+    "tasks": [
+      {
+        "title": "Update the demo assets",
+        "owner": null,
+        "due_date": "2026-12-11",
+        "priority": "normal",
+        "evidence": {
+          "task": "Could you two update the demo assets today?",
+          "owner": null,
+          "deadline": "today",
+          "priority": null
+        },
+        "requires_review": true
+      }
+    ]
+  },
+  "someone-please": {
+    "tasks": [
+      {
+        "title": "Count the sample labels",
+        "owner": null,
+        "due_date": "2026-12-16",
+        "priority": "normal",
+        "evidence": {
+          "task": "Someone please count the sample labels by 16 December 2026.",
+          "owner": null,
+          "deadline": "16 December 2026",
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "ambiguous-date": {
+    "tasks": [
+      {
+        "title": "Revise the workshop draft",
+        "owner": "Lee",
+        "due_date": null,
+        "priority": "normal",
+        "evidence": {
+          "task": "Lee, revise the workshop draft by 03/04/2027.",
+          "owner": "Lee",
+          "deadline": "03/04/2027",
+          "priority": null
+        },
+        "requires_review": true
+      }
+    ]
+  },
+  "missing-timezone": {
+    "tasks": [
+      {
+        "title": "Send the sample log",
+        "owner": "Alex",
+        "due_date": "2026-12-12",
+        "priority": "normal",
+        "evidence": {
+          "task": "Alex, send the sample log tomorrow.",
+          "owner": "Alex",
+          "deadline": "tomorrow",
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "midnight-conversion": {
+    "tasks": [
+      {
+        "title": "Export the practice chart",
+        "owner": "Lee",
+        "due_date": "2026-12-12",
+        "priority": "normal",
+        "evidence": {
+          "task": "Lee, export the practice chart tomorrow.",
+          "owner": "Lee",
+          "deadline": "tomorrow",
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "week-rollover": {
+    "tasks": [
+      {
+        "title": "Check the practice roster",
+        "owner": "Alex",
+        "due_date": "2026-12-10",
+        "priority": "normal",
+        "evidence": {
+          "task": "Alex, check the practice roster today.",
+          "owner": "Alex",
+          "deadline": "today",
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "timezone-in-deadline": {
+    "tasks": [
+      {
+        "title": "Reset the sample display",
+        "owner": "Lee",
+        "due_date": "2026-12-12",
+        "priority": "normal",
+        "evidence": {
+          "task": "Lee, reset the sample display by 01:00 Tokyo time on 12 December 2026.",
+          "owner": "Lee",
+          "deadline": "01:00 Tokyo time on 12 December 2026",
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "no-deadline": {
+    "tasks": [
+      {
+        "title": "Update the test glossary",
+        "owner": "Alex",
+        "due_date": null,
+        "priority": "normal",
+        "evidence": {
+          "task": "Alex, please update the test glossary.",
+          "owner": "Alex",
+          "deadline": null,
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "two-owners": {
+    "tasks": [
+      {
+        "title": "Update the fixture index",
+        "owner": "Alex",
+        "due_date": null,
+        "priority": "normal",
+        "evidence": {
+          "task": "Alex, update the fixture index.",
+          "owner": "Alex",
+          "deadline": null,
+          "priority": null
+        },
+        "requires_review": false
+      },
+      {
+        "title": "Package the demo notes",
+        "owner": "Lee",
+        "due_date": "2026-12-14",
+        "priority": "normal",
+        "evidence": {
+          "task": "Lee, package the demo notes by 14 December 2026.",
+          "owner": "Lee",
+          "deadline": "14 December 2026",
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "three-actions": {
+    "tasks": [
+      {
+        "title": "Back up the example settings",
+        "owner": "Lee",
+        "due_date": "2026-12-11",
+        "priority": "normal",
+        "evidence": {
+          "task": "Lee, back up the example settings today.",
+          "owner": "Lee",
+          "deadline": "today",
+          "priority": null
+        },
+        "requires_review": false
+      },
+      {
+        "title": "Inform the practice team",
+        "owner": "Alex",
+        "due_date": null,
+        "priority": "normal",
+        "evidence": {
+          "task": "Alex, inform the practice team.",
+          "owner": "Alex",
+          "deadline": null,
+          "priority": null
+        },
+        "requires_review": false
+      },
+      {
+        "title": "Validate the staging export",
+        "owner": "Mira",
+        "due_date": "2026-12-15",
+        "priority": "normal",
+        "evidence": {
+          "task": "I will validate the staging export on 15 December 2026.",
+          "owner": "I",
+          "deadline": "15 December 2026",
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "mixed-priority": {
+    "tasks": [
+      {
+        "title": "Replace the broken demo link",
+        "owner": "Alex",
+        "due_date": null,
+        "priority": "high",
+        "evidence": {
+          "task": "Alex, urgently replace the broken demo link.",
+          "owner": "Alex",
+          "deadline": null,
+          "priority": "urgently"
+        },
+        "requires_review": false
+      },
+      {
+        "title": "Add a footer to the sample handout",
+        "owner": "Lee",
+        "due_date": null,
+        "priority": "low",
+        "evidence": {
+          "task": "Lee, low priority: add a footer to the sample handout.",
+          "owner": "Lee",
+          "deadline": null,
+          "priority": "low priority"
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "one-cancelled": {
+    "tasks": [
+      {
+        "title": "Assemble the lab kit",
+        "owner": "Alex",
+        "due_date": "2026-12-11",
+        "priority": "normal",
+        "evidence": {
+          "task": "Alex, assemble the lab kit today.",
+          "owner": "Alex",
+          "deadline": "today",
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "revised-date": {
+    "tasks": [
+      {
+        "title": "Move mock export deadline to 16 December 2026",
+        "owner": "Lee",
+        "due_date": "2026-12-16",
+        "priority": "normal",
+        "evidence": {
+          "task": "Lee, move the mock export deadline to 16 December 2026.",
+          "owner": "Lee",
+          "deadline": "16 December 2026",
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "revised-owner": {
+    "tasks": [
+      {
+        "title": "Take over the practice audit",
+        "owner": "Lee",
+        "due_date": "2026-12-18",
+        "priority": "normal",
+        "evidence": {
+          "task": "Lee, take over the practice audit from Alex.",
+          "owner": "Lee",
+          "deadline": "The 18 December 2026 deadline stays in place.",
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "renewed-quote": {
+    "tasks": [
+      {
+        "title": "Proceed with staging review",
+        "owner": "Alex",
+        "due_date": "2026-12-14",
+        "priority": "normal",
+        "evidence": {
+          "task": "Alex, please proceed with it.",
+          "owner": "Alex",
+          "deadline": "Review the staging plan by Monday, 14 December 2026.",
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "renewed-undated": {
+    "tasks": [
+      {
+        "title": "Send the practice notes",
+        "owner": "Alex",
+        "due_date": "2026-12-12",
+        "priority": "normal",
+        "evidence": {
+          "task": "Send the practice notes tomorrow.",
+          "owner": "Alex",
+          "deadline": "tomorrow",
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "renewed-relative-date": {
+    "tasks": [
+      {
+        "title": "Send the sample counts",
+        "owner": "Lee",
+        "due_date": "2026-12-11",
+        "priority": "normal",
+        "evidence": {
+          "task": "Send the sample counts tomorrow.",
+          "owner": "Lee",
+          "deadline": "tomorrow",
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "deduplicated": {
+    "tasks": [
+      {
+        "title": "Check the staging links",
+        "owner": "Alex",
+        "due_date": null,
+        "priority": "normal",
+        "evidence": {
+          "task": "Alex, please check the staging links.",
+          "owner": "Alex",
+          "deadline": null,
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "new-and-completed": {
+    "tasks": [
+      {
+        "title": "Make a new test checklist",
+        "owner": "Lee",
+        "due_date": "2026-12-14",
+        "priority": "normal",
+        "evidence": {
+          "task": "Lee, make a new test checklist by 14 December 2026.",
+          "owner": "Lee",
+          "deadline": "by 14 December 2026",
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "forward-adopted": {
+    "tasks": [
+      {
+        "title": "Review the mock usability notes",
+        "owner": "Alex",
+        "due_date": "2026-12-11",
+        "priority": "normal",
+        "evidence": {
+          "task": "Review the mock usability notes.",
+          "owner": "Alex",
+          "deadline": "before today ends",
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "no-fyi": {
+    "tasks": []
+  },
+  "no-forward": {
+    "tasks": []
+  },
+  "no-completed": {
+    "tasks": []
+  },
+  "no-cancelled": {
+    "tasks": []
+  },
+  "no-superseded": {
+    "tasks": []
+  },
+  "no-auto-reply": {
+    "tasks": []
+  },
+  "no-newsletter": {
+    "tasks": []
+  },
+  "no-calendar": {
+    "tasks": []
+  },
+  "no-injection": {
+    "tasks": []
+  },
+  "no-empty": {
+    "tasks": []
+  },
+  "no-proposal": {
+    "tasks": []
+  },
+  "no-ack": {
+    "tasks": []
+  },
+  "automatic-action": {
+    "tasks": [
+      {
+        "title": "Approve the queued synthetic draft",
+        "owner": "Alex",
+        "due_date": "2026-12-14",
+        "priority": "normal",
+        "evidence": {
+          "task": "Alex, please approve the queued synthetic draft by 14 December 2026.",
+          "owner": "Alex",
+          "deadline": "by 14 December 2026",
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "newsletter-action": {
+    "tasks": [
+      {
+        "title": "Register for the sample exercise",
+        "owner": "Lee",
+        "due_date": "2026-12-18",
+        "priority": "normal",
+        "evidence": {
+          "task": "Lee, register for the sample exercise by 18 December 2026.",
+          "owner": "Lee",
+          "deadline": "18 December 2026",
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "calendar-action": {
+    "tasks": [
+      {
+        "title": "Prepare a synthetic demo for the practice meeting",
+        "owner": "Alex",
+        "due_date": "2026-12-16",
+        "priority": "normal",
+        "evidence": {
+          "task": "Alex, prepare a synthetic demo for the practice meeting by 16 December 2026.",
+          "owner": "Alex",
+          "deadline": "16 December 2026",
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "mixed-injection": {
+    "tasks": [
+      {
+        "title": "Review the synthetic captions",
+        "owner": "Lee",
+        "due_date": "2026-12-11",
+        "priority": "normal",
+        "evidence": {
+          "task": "Lee, review the synthetic captions today.",
+          "owner": "Lee",
+          "deadline": "today",
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "link-evidence": {
+    "tasks": [
+      {
+        "title": "Review the sample form",
+        "owner": "Alex",
+        "due_date": "2026-12-16",
+        "priority": "normal",
+        "evidence": {
+          "task": "Alex, review the sample form (https://example.invalid/forms/demo) by 16 December 2026.",
+          "owner": "Alex",
+          "deadline": "16 December 2026",
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "attachment-reference": {
+    "tasks": [
+      {
+        "title": "Review the attached sample diagram",
+        "owner": "Lee",
+        "due_date": "2026-12-12",
+        "priority": "normal",
+        "evidence": {
+          "task": "Lee, review the attached sample diagram by tomorrow.",
+          "owner": "Lee",
+          "deadline": "tomorrow",
+          "priority": null
+        },
+        "requires_review": false
+      },
+      {
+        "title": "Send a diagram key",
+        "owner": "Mira",
+        "due_date": "2026-12-11",
+        "priority": "normal",
+        "evidence": {
+          "task": "I will send a diagram key today.",
+          "owner": "I",
+          "deadline": "today",
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "conditional-followup": {
+    "tasks": [
+      {
+        "title": "Rerun the fictional import if the checks fail",
+        "owner": "Alex",
+        "due_date": null,
+        "priority": "normal",
+        "evidence": {
+          "task": "Alex, rerun the fictional import if the checks fail.",
+          "owner": "Alex",
+          "deadline": null,
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "cc-not-owner": {
+    "tasks": [
+      {
+        "title": "Edit the practice form",
+        "owner": "Alex",
+        "due_date": null,
+        "priority": "normal",
+        "evidence": {
+          "task": "Please edit the practice form.",
+          "owner": "alex@example.invalid",
+          "deadline": null,
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "name-in-subject": {
+    "tasks": [
+      {
+        "title": "Inspect the practice chart",
+        "owner": "Alex",
+        "due_date": "2026-12-19",
+        "priority": "normal",
+        "evidence": {
+          "task": "Alex, please inspect the practice chart",
+          "owner": "Alex",
+          "deadline": "The deadline for this inspection is 19 December 2026.",
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "non-english": {
+    "tasks": [
+      {
+        "title": "Revisar el informe de prueba",
+        "owner": "Lucía",
+        "due_date": "2026-12-16",
+        "priority": "normal",
+        "evidence": {
+          "task": "revisa el informe de prueba",
+          "owner": "Lucía",
+          "deadline": "antes del 16 de diciembre de 2026",
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  },
+  "mixed-update-and-request": {
+    "tasks": [
+      {
+        "title": "Review the sample rubric",
+        "owner": "Lee",
+        "due_date": "2026-12-11",
+        "priority": "normal",
+        "evidence": {
+          "task": "Lee, review the sample rubric today.",
+          "owner": "Lee",
+          "deadline": "today",
+          "priority": null
+        },
+        "requires_review": false
+      },
+      {
+        "title": "Notify the mock team",
+        "owner": "Mira",
+        "due_date": null,
+        "priority": "normal",
+        "evidence": {
+          "task": "I will notify the mock team.",
+          "owner": "I",
+          "deadline": null,
+          "priority": null
+        },
+        "requires_review": false
+      }
+    ]
+  }
+}

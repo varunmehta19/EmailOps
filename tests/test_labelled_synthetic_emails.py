@@ -2,13 +2,18 @@
 
 import json
 from datetime import datetime
+from hashlib import sha256
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from app.extraction_schemas import TaskExtractionResult
-from app.synthetic_email_gate import SyntheticEmailGateError, load_approved_email_context
+from app.synthetic_email_gate import (
+    _APPROVED_FIXTURES,
+    SyntheticEmailGateError,
+    load_approved_email_context,
+)
 
 
 _PATH = Path(__file__).resolve().parents[1] / "data" / "synthetic_emails" / "labelled_v1.json"
@@ -56,3 +61,9 @@ def test_label_schema_and_source_evidence(case):
 def test_labelled_corpus_cannot_be_sent_as_a_fixture():
     with pytest.raises(SyntheticEmailGateError):
         load_approved_email_context(_PATH.stem)
+
+
+def test_task103_approved_payloads_contain_only_email_context():
+    for case in _CASES:
+        context = json.dumps(case["email_context"], ensure_ascii=False, indent=2) + "\n"
+        assert _APPROVED_FIXTURES[case["id"]] == sha256(context.encode("utf-8")).hexdigest()
