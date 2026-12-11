@@ -8,6 +8,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING
 
 from sqlalchemy import (
+    JSON,
     DateTime,
     Enum,
     ForeignKey,
@@ -74,6 +75,11 @@ class Email(Base):
         nullable=True,
     )
 
+    graph_message_type: Mapped[str | None] = mapped_column(
+        String(100),
+        nullable=True,
+    )
+
     subject: Mapped[str | None] = mapped_column(
         Text,
         nullable=True,
@@ -91,6 +97,16 @@ class Email(Base):
 
     to_emails: Mapped[str | None] = mapped_column(
         Text,
+        nullable=True,
+    )
+
+    cc_emails: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+
+    filter_headers: Mapped[dict | None] = mapped_column(
+        JSON(none_as_null=True),
         nullable=True,
     )
 

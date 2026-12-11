@@ -1,21 +1,71 @@
 
-from app.graph_client import MicrosoftGraphClient
+"""EmailOps application entry point."""
+
+import logging
+
+from app.sync_service import SyncService
 
 
-def main():
-    print("Starting EmailOps...")
-    print("Connecting to Microsoft Outlook...")
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(message)s",
+)
 
-    graph_client = MicrosoftGraphClient()
-    emails = graph_client.get_latest_emails(limit=5)
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+logging.getLogger("msal").setLevel(logging.WARNING)
 
-    print("\nSuccessfully connected to Outlook.")
-    print(f"Retrieved {len(emails)} emails.\n")
+logger = logging.getLogger(__name__)
 
-    for index, email in enumerate(emails, start=1):
-        subject = email.get("subject") or "(No subject)"
-        print(f"{index}. {subject}")
+
+def main() -> int:
+    """Execute an Outlook Inbox synchronization cycle."""
+
+    logger.info("Starting EmailOps synchronization.")
+
+    try:
+        service = SyncService()
+        result = service.sync_inbox()
+
+        logger.info(
+            "Synchronization mode: %s",
+            result["sync_mode"],
+        )
+
+        logger.info(
+            "Received change entries: %d",
+            result["received_count"],
+        )
+
+        logger.info(
+            "Persisted message entries: %d",
+            result["processed_count"],
+        )
+
+        logger.info(
+            "Removed message entries: %d",
+            result["removed_count"],
+        )
+
+        logger.info(
+            "Synchronization completed at: %s",
+            result["synced_at"],
+        )
+
+        logger.info(
+            "EmailOps synchronization completed successfully."
+        )
+
+        return 0
+
+    except Exception as error:
+        logger.error(
+            "Synchronization failed. Error type: %s",
+            type(error).__name__,
+        )
+
+        return 1
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
