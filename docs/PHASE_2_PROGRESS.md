@@ -9,7 +9,8 @@
 - Task 98 is in checkpoint `85ff06a` with 248 passing tests. It records Gemini processing outcomes and provider-reported token counts.
 - Task 99 is in checkpoint `36ec78d` with 254 passing tests. It adds permanent end-to-end extraction contract tests using synthetic email and mocked Gemini HTTP.
 - Task 100 is in checkpoint `bcde31c` with 255 passing tests. It verified live Gemini extraction with the user-approved `task100-qa-handoff` fixture.
-- Task 101 adds the versioned 50-email labelled synthetic evaluation corpus.
+- Task 101 is in checkpoint `3dabe40` with 307 passing tests. It adds the versioned 50-email labelled synthetic evaluation corpus.
+- Task 102 adds an offline evaluator for saved extraction results.
 
 ## Task 95 decisions
 
@@ -66,9 +67,16 @@
 - Expected labels were authored for evaluation. Equivalent task wording and evidence excerpts can differ from the reference. The corpus stays outside the live Gemini allowlist, and evaluation must send only approved email context when live transport is used.
 - **307 permanent tests passed**, including 52 new checks covering the corpus, schema, source evidence, timezones, and safety gate. Verification used CMD and the existing `.venv` with mocked provider calls.
 
+## Task 102 evaluator
+
+- Run `.venv\Scripts\python.exe -B -m app.extraction_evaluation predictions.json` from the repository root. The input is a JSON object keyed by case ID, with a `TaskExtractionResult` as each value. The default reference is the version 1 corpus. The command writes a JSON report to standard output and uses no provider calls.
+- Task detection uses maximum one-to-one matching on normalized task titles or action quotes. The report includes micro precision, recall, and F1, plus owner, due date, priority, and review-flag accuracy on matched tasks. It also reports exact outcomes, empty-case accuracy, and per-case misses, extras, and field differences.
+- A missing prediction is tracked separately from an explicit empty task list. Missing tasks count against recall. Undefined metrics use `null`. Matching can recognize a reworded title when its action quote matches, but meaning alone is beyond the lexical matcher. Review unmatched cases for equivalent wording during evaluation.
+- **316 permanent tests passed**, including nine new evaluator tests. The suite ran in CMD with the existing `.venv` and mocked provider calls. Task 102 verification used scripted predictions.
+
 ## Pending work
 
-- Task 102 is the extraction accuracy evaluator. Tasks 103–109 remain pending, including initial evaluation, tuning, final integration checks, documentation, publication, and the Phase 2 handover.
+- Task 103 is the initial accuracy evaluation. Tasks 104–109 remain pending, including tuning, final integration checks, documentation, publication, and the Phase 2 handover.
 
 ## Mandatory approval before Phase 3
 
