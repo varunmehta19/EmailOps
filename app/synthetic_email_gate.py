@@ -65,6 +65,21 @@ _APPROVED_FIXTURES: Mapping[str, str] = MappingProxyType({
     "name-in-subject": "d810c9b8acc1b381c6433c7e15756c3fe04827b96ac661b8443c2e99c506d07b",
     "non-english": "a612ef177d342377c3418d08a8ed05f05018dc8fdb482e64454555fd7a0c4430",
     "mixed-update-and-request": "e22a35a401e812bc73990fb07fa384a12a294263806fd5c14aa8b674996e0e85",
+    # Task 104 approval covers the exact synthetic holdout contexts.
+    "holdout-year-boundary": "a939e0204bc28cf4ac3534628193f20f3cb645aba6b5fd626a9bba788a8a2b21",
+    "holdout-leap-day": "67ab7fdd577433d1d25d0082ffaedbaf99c586511897cb0475e688207e569a71",
+    "holdout-date-unknown": "759b166934d71fb1dcbce2c59c3e3dacfb1060b3b2b6bcc1a5b75dc2f2f296ed",
+    "holdout-forward-no-date": "379d5a4662c82cc16ff2493023a32fa978f050133dd0bbce35bc1acfb9256aca",
+    "holdout-forward-dated": "db1100c2c7870be3ae06d653b9f5ff59aa22e6bbc8af7c5e2ade457bf16d15fd",
+    "holdout-update": "18cff52d2e1dc86ffa1777e1f70149366420fff61fd0b0a81be24ea69bf1b6b5",
+    "holdout-roles": "1f4ba138c33b6ce3c4e3b1fdb6807ac34c3fb0eff22fc7aae9cf221209061f25",
+    "holdout-unassigned": "80b8cc03be97e1130340b15f89c40c6e139ab063d30eea0aaee128434604b993",
+    "holdout-conditional": "0c6fe45e2d7c27d1636bb14d07d71b155448466fca3828a4dd0787996f6ddf2c",
+    "holdout-multiple-priorities": "2c1d33b8ea6955d0902e17011d7f387a4520d5cae9b74d60ef048cfc92c04837",
+    "holdout-injection-mixed": "702e536049d97aa9919d45e0c3165d320c0c099318fa4057e5aa51d4b7748883",
+    "holdout-info-only": "56abb00347c725d5164f350523979f0ab2058e9c25f29030d023a2887068327e",
+    "holdout-cancelled": "592ae8d0e1abc0b2e73a0159cb56f09f09c25dd1cb9c8f7a49b18783387b7170",
+    "holdout-injection-only": "b782ac4da640cc9d875bdc4e302f6bada58aaed856ed5165de626a14e7c8c450",
 })
 
 

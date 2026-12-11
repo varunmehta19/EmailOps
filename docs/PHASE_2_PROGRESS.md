@@ -11,7 +11,8 @@
 - Task 100 is in checkpoint `bcde31c` with 255 passing tests. It verified live Gemini extraction with the user-approved `task100-qa-handoff` fixture.
 - Task 101 is in checkpoint `3dabe40` with 307 passing tests. It adds the versioned 50-email labelled synthetic evaluation corpus.
 - Task 102 is in checkpoint `2654751` with 316 passing tests. It adds an offline evaluator for saved extraction results.
-- Task 103 establishes the initial live baseline on all 50 approved synthetic emails.
+- Task 103 is in checkpoint `11f45f6` with 317 passing tests. It establishes the initial live baseline on all 50 approved synthetic emails.
+- Task 104 benchmarked three prompt variants on the original corpus and a new approved holdout. The baseline stays the default because it detected more tasks.
 
 ## Task 95 decisions
 
@@ -85,9 +86,46 @@
 - Reproduce the scores with `.venv\Scripts\python.exe -B -m app.extraction_evaluation data/synthetic_emails/task103_predictions.json`. The saved predictions are synthetic. To recreate fixture text for a future authorised live run, serialize only each version 1 case's `email_context` as UTF-8 JSON with two-space indentation, unescaped Unicode, and a final LF, then let the gate verify its registered digest.
 - **317 permanent tests passed**, including the new test that checks all 50 registered digests against the canonical email contexts.
 
+## Task 104 baseline audit and tuning
+
+The original Task 103 predictions, corpus, and evaluator were retained. The baseline's 11 imperfect cases break down as follows.
+
+| Cases | Finding |
+| --- | --- |
+| `subject-only`, `direct-address`, `cc-not-owner` | The assignees matched in context. The model and reference used different representations of the same identity. |
+| `renewed-quote` | The same staging review was described in different words, with a different valid action quote. The lexical matcher counted a miss and an extra. |
+| `revised-date` | The model extracted a deadline change in place of the underlying export. |
+| `missing-timezone`, `midnight-conversion`, `renewed-undated` | The model chose the wrong calendar day or inferred a deadline without an applicable date anchor. Two also missed a review flag. |
+| `unknown-recipient`, `someone-please`, `conditional-followup` | The model missed review flags for unclear ownership or a pending condition. |
+
+All 122 populated baseline evidence values were traceable to the email's subject or body, or to allowed sender and recipient metadata for ownership. The tested prompts specify when to return a name or address, how to recover the concrete action from a thread, how to anchor dates, and which uncertainties need review. Four approved fictional examples illustrate these rules. Python still validates the output schema. Automatic rewriting was deferred because finding the right person and date depends on the scope and chronology of the source wording.
+
+The 14-case synthetic holdout was labelled before live measurements. It includes year and leap-day boundaries, undated and dated quotes, assignment ambiguity, priorities, conditions, and instruction-like email content. The original and tuned prompts are compared with the same `gemini-3.5-flash-lite` model, recipient context, response schema, and scoring rules.
+
+### Live benchmark on December 11, 2026
+
+| Original 50 cases | Precision | Recall | F1 | Exact cases | No-task cases | Valid output |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Task 103 baseline | 95.45% | 95.45% | 95.45% | 39/50 | 12/12 | 50/50 |
+| First tuned prompt | 90.70% | 88.64% | 89.66% | 42/50 | 12/12 | 50/50 |
+| Revised tuned prompt | 90.70% | 88.64% | 89.66% | 42/50 | 12/12 | 50/50 |
+| Compact tuned prompt | 88.10% | 84.09% | 86.05% | 42/50 | 12/12 | 49/50 |
+
+| Holdout 14 cases | Precision | Recall | F1 | Exact cases | No-task cases | Valid output |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline prompt | 84.62% | 91.67% | 88.00% | 6/14 | 2/3 | 14/14 |
+| First tuned prompt | 83.33% | 83.33% | 83.33% | 11/14 | 3/3 | 14/14 |
+| Revised tuned prompt | 83.33% | 83.33% | 83.33% | 9/14 | 3/3 | 14/14 |
+| Compact tuned prompt | 83.33% | 83.33% | 83.33% | 11/14 | 3/3 | 14/14 |
+
+- For matched tasks in the original corpus, owner, deadline, priority, and review accuracy changed from **39/42, 39/42, 42/42, 37/42** to **38/39, 37/39, 39/39, 37/39** in the first tuned run. On the holdout those fields changed from **10/11, 7/11, 11/11, 8/11** to **10/10, 9/10, 10/10, 9/10**. These use the evaluator's matched-task denominator.
+- Keep the Task 103 prompt as the default. The first tuned prompt is the candidate for Task 105 because it improved holdout exact accuracy, preserved schema validity and priority accuracy, and kept recall higher than the compact prompt on the original corpus. All tuned variants had lower strict task F1. The first variant also missed a genuine sender commitment, continued confusing a deadline change with the underlying action, and misdated an undated quote. Its other strict misses included equivalent wording, and two action quotes changed source capitalization. The compact variant produced one invalid result. The original evaluator and labels remain intact.
+- On the original corpus, the baseline reported **65,693 input + 5,041 output = 70,734 tokens**. The first tuned prompt reported **93,343 input + 4,526 output = 97,869 tokens** and took **447.41 seconds** of active batch time. Task 103 did not record elapsed time. On the holdout the baseline used **19,720 tokens in 153.80 seconds** and the first tuned prompt used **27,523 tokens in 120.34 seconds**. The timing difference reflects retry counts as well as response time. All Task 104 trials together reported **419,751 tokens**, with **247 attempts**, **206 responses**, and **1,798.14 seconds** of active batch time.
+- `data/synthetic_emails/task104_benchmark.json` preserves the exact prompt texts, predictions, token counts, and timing for all seven measured runs. The separate holdout corpus contains the reference labels, which stayed local during inference. The live comparison used approved context digests and the same model settings throughout. A single run per prompt and a small holdout limit the generalization claim.
+
 ## Pending work
 
-- Task 104 is prompt tuning. Tasks 105–109 remain pending, including model comparison, final integration checks, documentation, publication, and the Phase 2 handover.
+- Task 105 is model and reasoning-configuration comparison. Tasks 106–109 remain pending, including final integration checks, documentation, publication, and the Phase 2 handover.
 
 ## Mandatory approval before Phase 3
 
