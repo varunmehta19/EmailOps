@@ -8,7 +8,8 @@
 - Task 97 is in checkpoint `fd74487` with 244 passing tests. It gates every extraction on a repository-approved synthetic email fixture.
 - Task 98 is in checkpoint `85ff06a` with 248 passing tests. It records Gemini processing outcomes and provider-reported token counts.
 - Task 99 is in checkpoint `36ec78d` with 254 passing tests. It adds permanent end-to-end extraction contract tests using synthetic email and mocked Gemini HTTP.
-- Task 100 verified live Gemini extraction through the safety gate with the user-approved `task100-qa-handoff` fixture.
+- Task 100 is in checkpoint `bcde31c` with 255 passing tests. It verified live Gemini extraction with the user-approved `task100-qa-handoff` fixture.
+- Task 101 adds the versioned 50-email labelled synthetic evaluation corpus.
 
 ## Task 95 decisions
 
@@ -58,9 +59,16 @@
 - Gemini reported **1,343 input tokens**, **256 candidate output tokens**, and **1,599 total tokens**. Separate cached, thought, and tool-input counts were absent.
 - **255 permanent tests passed**, including all six MySQL integration tests and the new approved-fixture gate test. The regression suite used mocked provider calls. The live result verifies one approved fixture, with broader accuracy measurement pending the labelled dataset and evaluation.
 
+## Task 101 dataset and verification
+
+- `data/synthetic_emails/labelled_v1.json` contains 50 fictional emails with stable IDs and coverage tags. Each case separates the model input in `email_context` from the reference result in `expected`, which follows `TaskExtractionResult`.
+- The corpus has 12 no-task, 33 single-task, and five multi-task cases, for 44 expected tasks. It covers quoted and superseded requests, cancellations, explicit and relative deadlines across timezones, ambiguous ownership, priorities, and prompt injection. All mailbox addresses use `example.invalid`.
+- Expected labels were authored for evaluation. Equivalent task wording and evidence excerpts can differ from the reference. The corpus stays outside the live Gemini allowlist, and evaluation must send only approved email context when live transport is used.
+- **307 permanent tests passed**, including 52 new checks covering the corpus, schema, source evidence, timezones, and safety gate. Verification used CMD and the existing `.venv` with mocked provider calls.
+
 ## Pending work
 
-- Task 101 is the labelled synthetic dataset. Tasks 102–109 remain pending, including evaluation, tuning, final integration checks, documentation, publication, and the Phase 2 handover.
+- Task 102 is the extraction accuracy evaluator. Tasks 103–109 remain pending, including initial evaluation, tuning, final integration checks, documentation, publication, and the Phase 2 handover.
 
 ## Mandatory approval before Phase 3
 
