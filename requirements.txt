@@ -1,3 +1,6 @@
 msal
 httpx
 python-dotenv
+SQLAlchemy
+PyMySQL
+alembic
