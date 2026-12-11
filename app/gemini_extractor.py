@@ -1,5 +1,7 @@
 """Validate Gemini task extraction responses and pace generation requests."""
 
+import json
+import logging
 import math
 import os
 import time
@@ -8,6 +10,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from threading import Lock
 from typing import Protocol
+from uuid import uuid4
 
 import httpx
 import httpx2
@@ -16,7 +19,7 @@ from pydantic import ValidationError
 
 from app.extraction_prompt import EXTRACTION_SYSTEM_INSTRUCTION
 from app.extraction_schemas import TaskExtractionResult
-from app.synthetic_email_gate import load_approved_email_context
+from app.synthetic_email_gate import SyntheticEmailGateError, load_approved_email_context
 
 
 _DEFAULT_MODEL = "gemini-3.5-flash-lite"
@@ -25,6 +28,13 @@ _MAX_ATTEMPTS = 3
 _MAX_RETRY_WAIT_SECONDS = 60
 _REQUEST_TIMEOUT_MS = 30_000
 _RETRYABLE_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
+_LOGGER = logging.getLogger(__name__)
+
+
+def _log_event(event: str, run_id: str, status: str, **fields: object) -> None:
+    _LOGGER.info(
+        "%s", json.dumps({"event": event, "run_id": run_id, "status": status, **fields})
+    )
 
 
 class _GenerateContent(Protocol):
@@ -111,7 +121,28 @@ class GeminiExtractor:
 
     def extract(self, case_id: str) -> TaskExtractionResult:
         """Check fixture approval before requesting a structured response."""
-        email_context = load_approved_email_context(case_id)
+        run_id = uuid4().hex
+        try:
+            email_context = load_approved_email_context(case_id)
+        except SyntheticEmailGateError:
+            _log_event("gemini_extraction", run_id, "fixture_rejected")
+            raise
+
+        status = "request_failed"
+        try:
+            response = self._generate(email_context, run_id)
+            status = "response_invalid"
+            result = self._validate_response(response)
+            status = "succeeded"
+            return result
+        finally:
+            _log_event(
+                "gemini_extraction", run_id, status, case_id=case_id, model=self.model
+            )
+
+    def _generate(
+        self, email_context: str, run_id: str
+    ) -> types.GenerateContentResponse:
         config = types.GenerateContentConfig(
             system_instruction=EXTRACTION_SYSTEM_INSTRUCTION,
             response_mime_type="application/json",
@@ -125,8 +156,10 @@ class GeminiExtractor:
             ),
         )
         with self._request_lock:
-            response = self._request(email_context, config)
+            return self._request(email_context, config, run_id)
 
+    @staticmethod
+    def _validate_response(response: types.GenerateContentResponse) -> TaskExtractionResult:
         if (
             not response.candidates
             or response.candidates[0].finish_reason != types.FinishReason.STOP
@@ -143,7 +176,7 @@ class GeminiExtractor:
             ) from None
 
     def _request(
-        self, contents: str, config: types.GenerateContentConfig
+        self, contents: str, config: types.GenerateContentConfig, run_id: str
     ) -> types.GenerateContentResponse:
         status_code = None
         for attempt in range(1, _MAX_ATTEMPTS + 1):
@@ -159,20 +192,44 @@ class GeminiExtractor:
             self._next_call_at = self._monotonic() + self._pause_seconds
 
             try:
-                return self._generate_content(
+                response = self._generate_content(
                     model=self.model, contents=contents, config=config
                 )
             except errors.APIError as error:
-                status_code = error.code
+                status_code = error.code if type(error.code) is int else None
+                _log_event(
+                    "gemini_request", run_id, "http_error",
+                    attempt=attempt, http_status=status_code,
+                )
                 if status_code not in _RETRYABLE_STATUSES:
+                    message = (
+                        f"Gemini request failed with HTTP {status_code}."
+                        if status_code is not None
+                        else "Gemini request failed."
+                    )
                     raise GeminiExtractionError(
-                        f"Gemini request failed with HTTP {status_code}.",
-                        status_code=status_code,
+                        message, status_code=status_code
                     ) from None
                 retry_after = _retry_after_seconds(error)
             except (httpx.TransportError, httpx2.TransportError):
+                _log_event("gemini_request", run_id, "transport_error", attempt=attempt)
                 status_code = None
                 retry_after = 0.0
+            else:
+                usage = response.usage_metadata or types.GenerateContentResponseUsageMetadata()
+                _log_event(
+                    "gemini_request",
+                    run_id,
+                    "response_received",
+                    attempt=attempt,
+                    input_tokens=usage.prompt_token_count,
+                    cached_input_tokens=usage.cached_content_token_count,
+                    candidate_tokens=usage.candidates_token_count,
+                    thought_tokens=usage.thoughts_token_count,
+                    tool_input_tokens=usage.tool_use_prompt_token_count,
+                    total_tokens=usage.total_token_count,
+                )
+                return response
 
             self._retry_at = self._monotonic() + max(2 ** attempt, retry_after)
             if retry_after > _MAX_RETRY_WAIT_SECONDS:

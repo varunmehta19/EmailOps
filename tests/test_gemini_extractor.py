@@ -15,6 +15,7 @@ from app import synthetic_email_gate
 from app.extraction_prompt import build_extraction_prompt
 from app.extraction_schemas import TaskExtractionResult
 from app.gemini_extractor import GeminiExtractionError, GeminiExtractor
+from app.synthetic_email_gate import SyntheticEmailGateError
 
 
 _MODEL = "gemini-synthetic-test"
@@ -291,4 +292,68 @@ def test_invalid_pacing_configuration_fails_before_any_call(monkeypatch, pause):
     with pytest.raises(ValueError, match="LLM_CALL_PAUSE_SECONDS"):
         GeminiExtractor(call, model=_MODEL)
 
+    call.assert_not_called()
+
+
+@pytest.mark.parametrize("valid", [True, False])
+def test_usage_is_logged_once_even_if_response_validation_fails(approved_case, caplog, valid):
+    caplog.set_level("INFO", logger="app.gemini_extractor")
+    reply = response('{"tasks": []}' if valid else "private synthetic output")
+    reply.usage_metadata = types.GenerateContentResponseUsageMetadata(
+        prompt_token_count=20, cached_content_token_count=3,
+        candidates_token_count=4, thoughts_token_count=2,
+        tool_use_prompt_token_count=0, total_token_count=26,
+    )
+    call = Mock(side_effect=[api_error(503), reply])
+    extractor = make_extractor(call, FakeClock())
+
+    if valid:
+        assert extractor.extract(approved_case).tasks == []
+    else:
+        with pytest.raises(GeminiExtractionError):
+            extractor.extract(approved_case)
+
+    failure, usage, summary = map(json.loads, caplog.messages)
+    assert len({entry["run_id"] for entry in (failure, usage, summary)}) == 1
+    assert failure["status"] == "http_error" and failure["http_status"] == 503
+    assert failure["attempt"] == 1 and usage["attempt"] == 2
+    assert usage["event"] == "gemini_request" and usage["status"] == "response_received"
+    assert [usage[key] for key in (
+        "input_tokens", "cached_input_tokens", "candidate_tokens",
+        "thought_tokens", "tool_input_tokens", "total_tokens",
+    )] == [20, 3, 4, 2, 0, 26]
+    assert summary["event"] == "gemini_extraction"
+    assert summary["status"] == ("succeeded" if valid else "response_invalid")
+    assert summary["case_id"] == approved_case and summary["model"] == _MODEL
+    assert "private synthetic output" not in caplog.text
+    assert "Synthetic provider details" not in caplog.text
+    assert "sender@example.invalid" not in caplog.text
+
+
+def test_absent_usage_is_unknown_and_permanent_errors_are_logged(approved_case, caplog):
+    caplog.set_level("INFO", logger="app.gemini_extractor")
+    call = Mock(side_effect=[response(), api_error(403)])
+    extractor = make_extractor(call, FakeClock())
+
+    extractor.extract(approved_case)
+    with pytest.raises(GeminiExtractionError, match="HTTP 403"):
+        extractor.extract(approved_case)
+
+    usage, success, failure, summary = map(json.loads, caplog.messages)
+    assert usage["input_tokens"] is usage["candidate_tokens"] is usage["total_tokens"] is None
+    assert success["run_id"] != summary["run_id"]
+    assert failure["run_id"] == summary["run_id"]
+    assert summary["status"] == "request_failed"
+
+
+def test_rejected_input_is_not_logged_or_sent(caplog):
+    caplog.set_level("INFO", logger="app.gemini_extractor")
+    call = Mock()
+    with pytest.raises(SyntheticEmailGateError):
+        make_extractor(call, FakeClock()).extract("unapproved-private-value")
+
+    (event,) = map(json.loads, caplog.messages)
+    assert event["status"] == "fixture_rejected"
+    assert set(event) == {"event", "run_id", "status"}
+    assert "unapproved-private-value" not in caplog.text
     call.assert_not_called()

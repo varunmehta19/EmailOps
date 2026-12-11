@@ -5,7 +5,8 @@
 - Tasks 1–94 are in checkpoint `914a2d2`. The checkpoint covers the Outlook and MySQL foundation, local email cleaning and classification, preprocessing persistence, and the structured extraction schemas. Its permanent suite passed 185 tests.
 - Task 95 is in checkpoint `ff63670` with 203 passing tests. It adds `build_extraction_prompt(email, timezone_name=user.timezone)`, which prepares separate system instructions and email JSON. The response schema comes directly from `TaskExtractionResult`.
 - Task 96 is in checkpoint `cf96858` with 225 passing tests. It adds a Gemini extractor with structured response validation, retry handling, and configurable pacing.
-- Task 97 gates every extraction on a repository-approved synthetic email fixture.
+- Task 97 is in checkpoint `fd74487` with 244 passing tests. It gates every extraction on a repository-approved synthetic email fixture.
+- Task 98 records Gemini processing outcomes and provider-reported token counts.
 
 ## Task 95 decisions
 
@@ -36,7 +37,14 @@
 - The complete permanent suite passed **244 tests**, including 19 new gate cases and all six MySQL integration tests. Verification used CMD and the existing `.venv`. Windows denied access to pytest's sandboxed scratch directory, so the passing run used an isolated temp directory with the required execution approval.
 - All Gemini tests used mocks. Live verification still needs an approved synthetic fixture and a live transport wired through the gate.
 
+## Task 98 decisions and verification
+
+- Enable INFO for `app.gemini_extractor` to collect JSON events. The run ID correlates individual request attempts with the final extraction outcome. Only approved synthetic case IDs appear in outcome records. The logs omit email context, model output, and raw provider errors.
+- A response's input, cached input, candidate, thought, tool input, and total counts are logged before output validation. Missing counts are represented as `null`. HTTP and transport failures have separate attempt events without fabricated usage.
+- Synthetic runs use application logs because the existing database processing log requires a mailbox email row. Retention and routing follow the caller's Python logging configuration.
+- **248 tests passed**, including four new logging cases and all six MySQL integration tests. The complete suite ran in CMD with the existing `.venv` and an approved temporary directory. Gemini verification used mocks, `pip check` passed, and Alembic found no schema drift.
+
 ## Pending work
 
-- Task 98 is processing and token usage logging.
-- Tasks 99–109 remain pending, including synthetic model verification and evaluation, prompt and model tuning, final integration checks, documentation, publication, and the Phase 2 handover.
+- Task 99 adds permanent extraction tests.
+- Tasks 100–109 remain pending, including synthetic model verification and evaluation, prompt and model tuning, final integration checks, documentation, publication, and the Phase 2 handover.
