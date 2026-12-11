@@ -1,4 +1,3 @@
-
 """Microsoft Graph API client for Outlook integration."""
 
 import os
@@ -32,6 +31,7 @@ EMAIL_SELECT_FIELDS = (
     "conversationId",
     "internetMessageId",
     "internetMessageHeaders",
+    "hasAttachments",
 )
 
 EMAIL_PREFER_HEADER = (

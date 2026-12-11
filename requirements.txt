@@ -5,3 +5,7 @@ python-dotenv
 SQLAlchemy
 PyMySQL
 alembic
+beautifulsoup4
+google-genai
+pydantic
+pytest

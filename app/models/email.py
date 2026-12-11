@@ -1,4 +1,3 @@
-
 """ORM model for Outlook email messages."""
 
 from __future__ import annotations
@@ -8,6 +7,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING
 
 from sqlalchemy import (
+    Boolean,
     JSON,
     DateTime,
     Enum,
@@ -16,11 +16,10 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
-    and_,
     text,
 )
 from sqlalchemy.dialects.mysql import MEDIUMTEXT
-from sqlalchemy.orm import Mapped, foreign, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
 
@@ -110,6 +109,11 @@ class Email(Base):
         nullable=True,
     )
 
+    has_attachments: Mapped[bool | None] = mapped_column(
+        Boolean,
+        nullable=True,
+    )
+
     received_at: Mapped[datetime] = mapped_column(
         DateTime,
         nullable=False,
@@ -127,6 +131,11 @@ class Email(Base):
 
     body_clean: Mapped[str | None] = mapped_column(
         MEDIUMTEXT,
+        nullable=True,
+    )
+
+    classification_flags: Mapped[list[str] | None] = mapped_column(
+        JSON(none_as_null=True),
         nullable=True,
     )
 

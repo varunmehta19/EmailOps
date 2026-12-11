@@ -1,8 +1,9 @@
-
 """EmailOps application entry point."""
 
+import argparse
 import logging
 
+from app.preprocessing_service import PreprocessingService
 from app.sync_service import SyncService
 
 
@@ -18,49 +19,123 @@ logging.getLogger("msal").setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 
 
-def main() -> int:
-    """Execute an Outlook Inbox synchronization cycle."""
+def parse_arguments() -> argparse.Namespace:
+    """Parse EmailOps command-line arguments."""
 
-    logger.info("Starting EmailOps synchronization.")
+    parser = argparse.ArgumentParser(
+        description="Synchronize and preprocess Outlook emails."
+    )
+
+    parser.add_argument(
+        "--preprocess-only",
+        type=int,
+        metavar="USER_ID",
+        help=(
+            "Preprocess existing emails for a database user "
+            "without contacting Microsoft Graph."
+        ),
+    )
+
+    return parser.parse_args()
+
+
+def main() -> int:
+    """Execute an EmailOps synchronization and preprocessing cycle."""
+
+    arguments = parse_arguments()
+
+    if arguments.preprocess_only is not None:
+        user_id = arguments.preprocess_only
+
+        logger.info(
+            "Running local preprocessing for user ID: %d",
+            user_id,
+        )
+    else:
+        logger.info("Starting EmailOps synchronization.")
+
+        try:
+            service = SyncService()
+            result = service.sync_inbox()
+
+            user_id = result["user_id"]
+
+            logger.info(
+                "Synchronization mode: %s",
+                result["sync_mode"],
+            )
+
+            logger.info(
+                "Received change entries: %d",
+                result["received_count"],
+            )
+
+            logger.info(
+                "Persisted message entries: %d",
+                result["processed_count"],
+            )
+
+            logger.info(
+                "Removed message entries: %d",
+                result["removed_count"],
+            )
+
+            logger.info(
+                "Synchronization completed at: %s",
+                result["synced_at"],
+            )
+
+            logger.info(
+                "EmailOps synchronization completed successfully."
+            )
+
+        except Exception as error:
+            logger.error(
+                "Synchronization failed. Error type: %s",
+                type(error).__name__,
+            )
+
+            return 1
+
+    logger.info("Starting local email preprocessing.")
 
     try:
-        service = SyncService()
-        result = service.sync_inbox()
-
-        logger.info(
-            "Synchronization mode: %s",
-            result["sync_mode"],
+        preprocessing_result = (
+            PreprocessingService.preprocess_user(user_id)
         )
 
         logger.info(
-            "Received change entries: %d",
-            result["received_count"],
+            "Preprocessed emails: %d",
+            preprocessing_result["preprocessed_count"],
         )
 
         logger.info(
-            "Persisted message entries: %d",
-            result["processed_count"],
+            "Skipped emails in preprocessing batch: %d",
+            preprocessing_result["skipped_count"],
         )
 
         logger.info(
-            "Removed message entries: %d",
-            result["removed_count"],
+            "Preprocessing failures: %d",
+            preprocessing_result["failed_count"],
         )
 
-        logger.info(
-            "Synchronization completed at: %s",
-            result["synced_at"],
-        )
+        if preprocessing_result["failed_count"]:
+            logger.warning(
+                "Preprocessing completed with failures. "
+                "Failed emails remain eligible for retry."
+            )
+
+            return 1
 
         logger.info(
-            "EmailOps synchronization completed successfully."
+            "EmailOps preprocessing completed successfully."
         )
 
         return 0
 
     except Exception as error:
         logger.error(
-            "Synchronization failed. Error type: %s",
+            "Preprocessing failed. Error type: %s",
             type(error).__name__,
         )
 

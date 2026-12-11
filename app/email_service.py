@@ -1,9 +1,9 @@
-
 """Outlook email normalization and database persistence."""
 
 import json
 from datetime import datetime, timezone
 
+from sqlalchemy import select
 from sqlalchemy.dialects.mysql import insert
 from sqlalchemy.orm import Session
 
@@ -19,6 +19,16 @@ FILTER_HEADER_NAMES = frozenset({
     "x-autorespond",
     "content-type",
     "content-class",
+})
+
+PREPROCESSING_SOURCE_FIELDS = frozenset({
+    "subject",
+    "sender_email",
+    "body_raw",
+    "body_content_type",
+    "filter_headers",
+    "graph_message_type",
+    "has_attachments",
 })
 
 
@@ -121,6 +131,13 @@ class EmailService:
 
         body = message.get("body") or {}
         content_type = body.get("contentType")
+        attachment_value = message.get("hasAttachments")
+
+        has_attachments = (
+            attachment_value
+            if isinstance(attachment_value, bool)
+            else None
+        )
 
         return {
             "user_id": user_id,
@@ -156,6 +173,7 @@ class EmailService:
                     message.get("internetMessageHeaders")
                 )
             ),
+            "has_attachments": has_attachments,
             "received_at": received_datetime,
             "body_raw": body.get("content"),
             "body_content_type": (
@@ -168,17 +186,40 @@ class EmailService:
         }
 
     @staticmethod
+    def preprocessing_source_changed(
+        existing_email: Email,
+        values: dict,
+    ) -> bool:
+        """Detect changes affecting email preprocessing."""
+
+        return any(
+            values.get(field) is not None
+            and getattr(existing_email, field) != values[field]
+            for field in PREPROCESSING_SOURCE_FIELDS
+        )
+
+    @staticmethod
     def upsert_email(
         session: Session,
         user_id: int,
         message: dict,
     ) -> None:
-        """Insert or update an email without resetting processing state."""
+        """Persist an email and invalidate stale preprocessing results."""
 
         values = EmailService.normalize_email(
             user_id,
             message,
         )
+
+        existing_email = session.execute(
+            select(Email)
+            .where(
+                Email.user_id == user_id,
+                Email.graph_message_id
+                == values["graph_message_id"],
+            )
+            .with_for_update()
+        ).scalar_one_or_none()
 
         statement = insert(Email).values(**values)
 
@@ -195,8 +236,28 @@ class EmailService:
             and value is not None
         }
 
+        if (
+            existing_email is not None
+            and EmailService.preprocessing_source_changed(
+                existing_email,
+                values,
+            )
+        ):
+            update_values["body_clean"] = None
+            update_values["classification_flags"] = None
+
+            if (
+                existing_email.status == EmailStatus.SKIPPED
+                and existing_email.skip_reason == "empty_email"
+            ):
+                update_values["status"] = EmailStatus.PENDING
+                update_values["skip_reason"] = None
+
         statement = statement.on_duplicate_key_update(
             **update_values
         )
 
         session.execute(statement)
+
+        if existing_email is not None:
+            session.expire(existing_email)

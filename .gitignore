@@ -14,6 +14,7 @@ __pycache__/
 # Microsoft authentication token cache
 token_cache.json
 token_cache.bin
+msal_token_cache.bin
 msal_token_cache.json
 
 # Logs
