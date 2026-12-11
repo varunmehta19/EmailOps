@@ -12,7 +12,9 @@ _FIXTURE_DIRECTORY = Path(__file__).resolve().parents[1] / "data" / "synthetic_e
 _CASE_ID = re.compile(r"[A-Za-z0-9_-]+")
 
 # Add a case ID and its content digest only after the user approves the fixture.
-_APPROVED_FIXTURES: Mapping[str, str] = MappingProxyType({})
+_APPROVED_FIXTURES: Mapping[str, str] = MappingProxyType({
+    "task100-qa-handoff": "110dc5ec3efafa5e68df8a8df206a194e67d72a357e8f30118f221315fb1fab9",
+})
 
 
 class SyntheticEmailGateError(ValueError):

@@ -23,6 +23,13 @@ _CONTEXT = (
 )
 
 
+def test_task100_approved_fixture_passes_gate_without_transport():
+    context = synthetic_email_gate.load_approved_email_context("task100-qa-handoff")
+
+    assert "Fictional QA handoff" in context
+    assert "coordinator@example.invalid" in context
+
+
 @pytest.fixture
 def fixture_directory(tmp_path, monkeypatch):
     directory = tmp_path / "synthetic_emails"

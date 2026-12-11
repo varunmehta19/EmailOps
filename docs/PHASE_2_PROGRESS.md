@@ -7,7 +7,8 @@
 - Task 96 is in checkpoint `cf96858` with 225 passing tests. It adds a Gemini extractor with structured response validation, retry handling, and configurable pacing.
 - Task 97 is in checkpoint `fd74487` with 244 passing tests. It gates every extraction on a repository-approved synthetic email fixture.
 - Task 98 is in checkpoint `85ff06a` with 248 passing tests. It records Gemini processing outcomes and provider-reported token counts.
-- Task 99 adds permanent end-to-end extraction contract tests using synthetic email and mocked Gemini HTTP.
+- Task 99 is in checkpoint `36ec78d` with 254 passing tests. It adds permanent end-to-end extraction contract tests using synthetic email and mocked Gemini HTTP.
+- Task 100 verified live Gemini extraction through the safety gate with the user-approved `task100-qa-handoff` fixture.
 
 ## Task 95 decisions
 
@@ -34,7 +35,7 @@
 
 - `GeminiExtractor.extract(case_id)` accepts only a fixture ID. The gate resolves the ID under `data/synthetic_emails/`, verifies the approved SHA-256 digest, and passes the verified JSON text with the trusted extraction instructions. Caller-supplied prompts and Outlook objects are rejected before the transport is called.
 - The digest covers the UTF-8 email context after normalizing file line endings to LF so the same approval works on Windows checkouts. Each extraction rereads and checks the fixture. Retries use the same verified text already in memory.
-- The committed approval list is empty. Add an ID and digest only after the user approves the fixture's exact effective email context. Tests register fictional fixtures temporarily and verify that unapproved, tampered, missing, or invalid input cannot reach the transport.
+- The approval list started empty. Add an ID and digest only after the user approves the fixture's exact effective email context. Tests register fictional fixtures temporarily and verify that unapproved, tampered, missing, or invalid input cannot reach the transport.
 - The complete permanent suite passed **244 tests**, including 19 new gate cases and all six MySQL integration tests. Verification used CMD and the existing `.venv`. Windows denied access to pytest's sandboxed scratch directory, so the passing run used an isolated temp directory with the required execution approval.
 - All Gemini tests used mocks. Live verification still needs an approved synthetic fixture and a live transport wired through the gate.
 
@@ -51,10 +52,15 @@
 - **254 tests passed**, including all six MySQL integration tests. The full suite ran in CMD with the existing `.venv` and an approved temporary directory.
 - The tests exercise the real SDK through an in-memory HTTP mock. Expected replies are scripted, so these tests verify the application contract. Model accuracy remains pending live synthetic evaluation.
 
+## Task 100 live verification
+
+- On December 11, 2026, `gemini-3.5-flash-lite` accepted the approved synthetic fixture and returned exactly two schema-valid tasks on the first attempt. Alex was assigned the test summary, due December 14, 2026. Lee was assigned the synthetic screenshots, due December 15, 2026. Both had normal priority. The cancelled print request was excluded.
+- Gemini reported **1,343 input tokens**, **256 candidate output tokens**, and **1,599 total tokens**. Separate cached, thought, and tool-input counts were absent.
+- **255 permanent tests passed**, including all six MySQL integration tests and the new approved-fixture gate test. The regression suite used mocked provider calls. The live result verifies one approved fixture, with broader accuracy measurement pending the labelled dataset and evaluation.
+
 ## Pending work
 
-- Task 100 is live Gemini verification through the safety gate. It requires user-approved synthetic fixture content before any provider request.
-- Tasks 101–109 remain pending, including the labelled synthetic dataset, evaluation, tuning, final integration checks, documentation, publication, and the Phase 2 handover.
+- Task 101 is the labelled synthetic dataset. Tasks 102–109 remain pending, including evaluation, tuning, final integration checks, documentation, publication, and the Phase 2 handover.
 
 ## Mandatory approval before Phase 3
 
