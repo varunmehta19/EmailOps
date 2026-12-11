@@ -1,0 +1,27 @@
+# Virtual environment
+.venv/
+venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Microsoft authentication token cache
+token_cache.json
+token_cache.bin
+msal_token_cache.json
+
+# Logs
+*.log
+
+# Testing cache
+.pytest_cache/
+
+# IDE settings
+.vscode/
+.idea/
