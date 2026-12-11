@@ -1,6 +1,7 @@
 msal
 msal-extensions
 httpx
+httpx2
 python-dotenv
 SQLAlchemy
 PyMySQL

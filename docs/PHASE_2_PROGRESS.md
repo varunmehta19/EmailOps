@@ -3,7 +3,8 @@
 ## Completed work
 
 - Tasks 1–94 are in checkpoint `914a2d2`. The checkpoint covers the Outlook and MySQL foundation, local email cleaning and classification, preprocessing persistence, and the structured extraction schemas. Its permanent suite passed 185 tests.
-- Task 95 adds `build_extraction_prompt(email, timezone_name=user.timezone)` and permanent synthetic unit tests. The result provides `system_instruction` and `email_context` for the caller to send in separate instruction and content fields when model integration is implemented. The JSON schema comes directly from `TaskExtractionResult`.
+- Task 95 is in checkpoint `ff63670` with 203 passing tests. It adds `build_extraction_prompt(email, timezone_name=user.timezone)`, which prepares separate system instructions and email JSON. The response schema comes directly from `TaskExtractionResult`.
+- Task 96 adds a Gemini extractor with structured response validation, retry handling, and configurable pacing. A caller supplies the generation transport explicitly. Verification used synthetic content over an in-memory mock transport.
 
 ## Task 95 decisions
 
@@ -12,9 +13,21 @@
 - The prompt asks for each distinct current action once and uses conversation history to resolve references and updates. It excludes completed, cancelled, superseded, and merely historical requests. It requires source quotes, anchors relative deadlines to the message that states them, and uses review flags for material uncertainty such as ambiguous ownership or deadlines.
 - Email fields are serialized as untrusted JSON content, separate from trusted instructions. The instructions prohibit tool use, opening links, and following text that attempts to control extraction.
 
-## Verification and limitations
+## Task 95 verification and limitations
 
 - The complete permanent suite passed **203 tests**, including 18 new synthetic prompt cases and all six MySQL integration tests. The test run used CMD and Python 3.15.2 in the existing `.venv` with `tzdata` 2026.6.
 - `pip check` passed. Live MySQL remains at Alembic head `b8f63a2d901e`, and `alembic check` found no schema drift.
 - Conversation context is limited to the history embedded in the supplied email. Prompt preparation preserves its full cleaned body. Model context-window limits, extraction accuracy, and resistance to injected instructions require verification when the model is integrated.
-- Verification was local. Future Gemini tests are limited to synthetic messages, with API calls mocked until the synthetic email safety gate is implemented in Task 97.
+- Verification was local.
+
+## Task 96 decisions and verification
+
+- The extractor uses `GEMINI_MODEL` and `LLM_CALL_PAUSE_SECONDS`, defaulting to the model and seven-second interval in `.env.example`. Pacing measures time between request starts per extractor instance. The SDK request uses a 30-second timeout and one SDK attempt so the extractor controls pacing and retries.
+- The extractor makes at most three attempts for selected transient HTTP and transport errors. It combines exponential backoff with the provider's `Retry-After` header, and defers rather than sleeping when the provider requires a wait longer than 60 seconds. Invalid, incomplete, or blocked responses fail without repeating the request. Output validation uses `TaskExtractionResult`.
+- The complete permanent regression suite passed **225 tests**, including all 22 new Gemini extractor cases and all six MySQL integration tests. The suite ran in CMD in the existing `.venv`. `pip check` passed, and Alembic confirmed `b8f63a2d901e` with no schema drift.
+- Task 96 uses an injected generation callable and adds no live client construction or CLI and Outlook wiring. All Gemini requests in verification stayed in a local mock transport. Live model compatibility and accuracy remain pending synthetic verification.
+
+## Pending work
+
+- Task 97 is the synthetic email safety gate. Review the gate before enabling any live Gemini transport. Live Gemini verification uses only approved synthetic email content.
+- Tasks 98–109 remain pending, including processing and token usage logging, synthetic model verification and evaluation, prompt and model tuning, final integration checks, documentation, publication, and the Phase 2 handover.
