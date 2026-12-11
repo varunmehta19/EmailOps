@@ -28,3 +28,13 @@ The verified checkpoint at adoption was `ff63670`. Tasks 1–95 were complete, w
 - Keep responses concise and implementation-focused.
 
 Continue the agreed roadmap through Task 109. At the end of Phase 2, provide a comprehensive handover and stop before beginning Phase 3.
+
+
+
+- Prioritize implementation quality and accuracy while minimizing unnecessary token consumption.
+- Use Medium reasoning for routine coding, testing and debugging.
+- Use Low reasoning for straightforward documentation and Git operations where supported.
+- Recommend High reasoning only for complex architecture, security-critical implementation or difficult unresolved bugs.
+- Notify me before a task when a higher reasoning setting is genuinely necessary.
+- Avoid redundant analysis, repeated repository scans, unnecessary subagents and lengthy responses.
+- Never compromise testing, security, accuracy or verification to save usage.

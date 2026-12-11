@@ -55,3 +55,7 @@
 
 - Task 100 is live Gemini verification through the safety gate. It requires user-approved synthetic fixture content before any provider request.
 - Tasks 101–109 remain pending, including the labelled synthetic dataset, evaluation, tuning, final integration checks, documentation, publication, and the Phase 2 handover.
+
+## Mandatory approval before Phase 3
+
+After Task 109, stop before starting Phase 3 and obtain the user's explicit approval to remove `AGENTS.md` locally and from GitHub, including from Git history. Obtain that approval before deleting the file or rewriting history.
