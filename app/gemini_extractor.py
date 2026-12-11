@@ -14,8 +14,9 @@ import httpx2
 from google.genai import errors, types
 from pydantic import ValidationError
 
-from app.extraction_prompt import ExtractionPrompt
+from app.extraction_prompt import EXTRACTION_SYSTEM_INSTRUCTION
 from app.extraction_schemas import TaskExtractionResult
+from app.synthetic_email_gate import load_approved_email_context
 
 
 _DEFAULT_MODEL = "gemini-3.5-flash-lite"
@@ -70,7 +71,7 @@ def _retry_after_seconds(error: errors.APIError) -> float:
 
 
 class GeminiExtractor:
-    """Extract from prepared context through an explicitly supplied transport."""
+    """Extract only approved synthetic email fixtures through a supplied transport."""
 
     def __init__(
         self,
@@ -108,10 +109,11 @@ class GeminiExtractor:
         self._retry_at = float("-inf")
         self._request_lock = Lock()
 
-    def extract(self, prompt: ExtractionPrompt) -> TaskExtractionResult:
-        """Request a complete JSON candidate and enforce the application schema."""
+    def extract(self, case_id: str) -> TaskExtractionResult:
+        """Check fixture approval before requesting a structured response."""
+        email_context = load_approved_email_context(case_id)
         config = types.GenerateContentConfig(
-            system_instruction=prompt.system_instruction,
+            system_instruction=EXTRACTION_SYSTEM_INSTRUCTION,
             response_mime_type="application/json",
             response_json_schema=TaskExtractionResult.model_json_schema(),
             automatic_function_calling=types.AutomaticFunctionCallingConfig(
@@ -123,7 +125,7 @@ class GeminiExtractor:
             ),
         )
         with self._request_lock:
-            response = self._request(prompt.email_context, config)
+            response = self._request(email_context, config)
 
         if (
             not response.candidates

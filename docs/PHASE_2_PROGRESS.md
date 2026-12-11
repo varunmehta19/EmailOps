@@ -4,7 +4,8 @@
 
 - Tasks 1–94 are in checkpoint `914a2d2`. The checkpoint covers the Outlook and MySQL foundation, local email cleaning and classification, preprocessing persistence, and the structured extraction schemas. Its permanent suite passed 185 tests.
 - Task 95 is in checkpoint `ff63670` with 203 passing tests. It adds `build_extraction_prompt(email, timezone_name=user.timezone)`, which prepares separate system instructions and email JSON. The response schema comes directly from `TaskExtractionResult`.
-- Task 96 adds a Gemini extractor with structured response validation, retry handling, and configurable pacing. A caller supplies the generation transport explicitly. Verification used synthetic content over an in-memory mock transport.
+- Task 96 is in checkpoint `cf96858` with 225 passing tests. It adds a Gemini extractor with structured response validation, retry handling, and configurable pacing.
+- Task 97 gates every extraction on a repository-approved synthetic email fixture.
 
 ## Task 95 decisions
 
@@ -27,7 +28,15 @@
 - The complete permanent regression suite passed **225 tests**, including all 22 new Gemini extractor cases and all six MySQL integration tests. The suite ran in CMD in the existing `.venv`. `pip check` passed, and Alembic confirmed `b8f63a2d901e` with no schema drift.
 - Task 96 uses an injected generation callable and adds no live client construction or CLI and Outlook wiring. All Gemini requests in verification stayed in a local mock transport. Live model compatibility and accuracy remain pending synthetic verification.
 
+## Task 97 decisions and verification
+
+- `GeminiExtractor.extract(case_id)` accepts only a fixture ID. The gate resolves the ID under `data/synthetic_emails/`, verifies the approved SHA-256 digest, and passes the verified JSON text with the trusted extraction instructions. Caller-supplied prompts and Outlook objects are rejected before the transport is called.
+- The digest covers the UTF-8 email context after normalizing file line endings to LF so the same approval works on Windows checkouts. Each extraction rereads and checks the fixture. Retries use the same verified text already in memory.
+- The committed approval list is empty. Add an ID and digest only after the user approves the fixture's exact effective email context. Tests register fictional fixtures temporarily and verify that unapproved, tampered, missing, or invalid input cannot reach the transport.
+- The complete permanent suite passed **244 tests**, including 19 new gate cases and all six MySQL integration tests. Verification used CMD and the existing `.venv`. Windows denied access to pytest's sandboxed scratch directory, so the passing run used an isolated temp directory with the required execution approval.
+- All Gemini tests used mocks. Live verification still needs an approved synthetic fixture and a live transport wired through the gate.
+
 ## Pending work
 
-- Task 97 is the synthetic email safety gate. Review the gate before enabling any live Gemini transport. Live Gemini verification uses only approved synthetic email content.
-- Tasks 98–109 remain pending, including processing and token usage logging, synthetic model verification and evaluation, prompt and model tuning, final integration checks, documentation, publication, and the Phase 2 handover.
+- Task 98 is processing and token usage logging.
+- Tasks 99–109 remain pending, including synthetic model verification and evaluation, prompt and model tuning, final integration checks, documentation, publication, and the Phase 2 handover.

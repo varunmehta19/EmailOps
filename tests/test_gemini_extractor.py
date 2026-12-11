@@ -2,6 +2,7 @@
 
 import json
 from datetime import date, datetime
+from hashlib import sha256
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -10,6 +11,7 @@ import pytest
 from google import genai
 from google.genai import errors, types
 
+from app import synthetic_email_gate
 from app.extraction_prompt import build_extraction_prompt
 from app.extraction_schemas import TaskExtractionResult
 from app.gemini_extractor import GeminiExtractionError, GeminiExtractor
@@ -44,6 +46,18 @@ def prompt():
         classification_flags=["short_body"],
     )
     return build_extraction_prompt(email, timezone_name="Asia/Kolkata")
+
+
+@pytest.fixture
+def approved_case(prompt, tmp_path, monkeypatch):
+    case_id = "synthetic-handoff"
+    contents = prompt.email_context.encode("utf-8")
+    (tmp_path / f"{case_id}.json").write_bytes(contents)
+    monkeypatch.setattr(synthetic_email_gate, "_FIXTURE_DIRECTORY", tmp_path)
+    monkeypatch.setattr(
+        synthetic_email_gate, "_APPROVED_FIXTURES", {case_id: sha256(contents).hexdigest()}
+    )
+    return case_id
 
 
 @pytest.fixture
@@ -99,7 +113,7 @@ def make_extractor(transport, clock, *, pause_seconds=7):
 
 
 def test_sdk_sends_schema_with_separate_email_context_through_mock_transport(
-    prompt, task_json
+    approved_case, prompt, task_json
 ):
     clock = FakeClock()
     requests = []
@@ -133,7 +147,9 @@ def test_sdk_sends_schema_with_separate_email_context_through_mock_transport(
             vertexai=False,
             http_options=types.HttpOptions(httpx_client=http_client),
         ) as client:
-            result = make_extractor(client.models.generate_content, clock).extract(prompt)
+            result = make_extractor(client.models.generate_content, clock).extract(
+                approved_case
+            )
 
     assert result.tasks[0].due_date == date(2026, 12, 14)
     assert result.tasks[0].evidence.owner == "Alex"
@@ -149,17 +165,19 @@ def test_sdk_sends_schema_with_separate_email_context_through_mock_transport(
     assert "tools" not in sent
 
 
-def test_environment_controls_model_and_pacing_across_extractions(prompt, monkeypatch):
+def test_environment_controls_model_and_pacing_across_extractions(
+    approved_case, monkeypatch
+):
     monkeypatch.setenv("GEMINI_MODEL", _MODEL)
     monkeypatch.setenv("LLM_CALL_PAUSE_SECONDS", "2.5")
     call = Mock(return_value=response())
     clock = FakeClock()
     extractor = GeminiExtractor(call, sleep=clock.sleep, monotonic=clock.monotonic)
 
-    assert extractor.extract(prompt).tasks == []
+    assert extractor.extract(approved_case).tasks == []
     assert clock.sleeps == []
     clock.now += 1.0
-    assert extractor.extract(prompt).tasks == []
+    assert extractor.extract(approved_case).tasks == []
 
     assert clock.sleeps == [1.5]
     assert call.call_args.kwargs["model"] == _MODEL
@@ -173,22 +191,22 @@ def test_environment_controls_model_and_pacing_across_extractions(prompt, monkey
     "failure",
     [api_error(503), api_error(429, "invalid"), httpx2.ReadTimeout("Synthetic timeout")],
 )
-def test_transient_failures_count_toward_pacing(prompt, failure):
+def test_transient_failures_count_toward_pacing(approved_case, failure):
     call = Mock(side_effect=[failure, response()])
     clock = FakeClock()
 
-    assert make_extractor(call, clock).extract(prompt).tasks == []
+    assert make_extractor(call, clock).extract(approved_case).tasks == []
 
     assert call.call_count == 2
     assert clock.sleeps == [7]
 
 
-def test_retries_are_bounded_and_use_exponential_backoff(prompt):
+def test_retries_are_bounded_and_use_exponential_backoff(approved_case):
     call = Mock(side_effect=api_error(503))
     clock = FakeClock()
 
     with pytest.raises(GeminiExtractionError, match="after 3 attempts") as raised:
-        make_extractor(call, clock, pause_seconds=0).extract(prompt)
+        make_extractor(call, clock, pause_seconds=0).extract(approved_case)
 
     assert raised.value.retryable is True
     assert raised.value.status_code == 503
@@ -196,32 +214,32 @@ def test_retries_are_bounded_and_use_exponential_backoff(prompt):
     assert clock.sleeps == [2, 4]
 
 
-def test_long_retry_after_defers_calls_without_sleeping_early(prompt):
+def test_long_retry_after_defers_calls_without_sleeping_early(approved_case):
     call = Mock(side_effect=[api_error(429, "120"), response()])
     clock = FakeClock()
     extractor = make_extractor(call, clock)
 
     with pytest.raises(GeminiExtractionError, match="provider cooldown") as raised:
-        extractor.extract(prompt)
+        extractor.extract(approved_case)
     assert raised.value.status_code == 429
     assert raised.value.retryable is True
     with pytest.raises(GeminiExtractionError, match="provider cooldown"):
-        extractor.extract(prompt)
+        extractor.extract(approved_case)
     assert call.call_count == 1
     assert clock.sleeps == []
 
     clock.now = 120
-    assert extractor.extract(prompt).tasks == []
+    assert extractor.extract(approved_case).tasks == []
     assert call.call_count == 2
 
 
 @pytest.mark.parametrize("status", [400, 401, 403, 404])
-def test_permanent_api_errors_are_sanitized_and_not_retried(prompt, status):
+def test_permanent_api_errors_are_sanitized_and_not_retried(approved_case, status):
     call = Mock(side_effect=api_error(status))
     clock = FakeClock()
 
     with pytest.raises(GeminiExtractionError, match=f"HTTP {status}") as raised:
-        make_extractor(call, clock).extract(prompt)
+        make_extractor(call, clock).extract(approved_case)
 
     assert raised.value.status_code == status
     assert raised.value.retryable is False
@@ -242,12 +260,12 @@ def test_permanent_api_errors_are_sanitized_and_not_retried(prompt, status):
         response('{"tasks": null}'),
     ],
 )
-def test_invalid_or_incomplete_model_responses_are_not_retried(prompt, payload):
+def test_invalid_or_incomplete_model_responses_are_not_retried(approved_case, payload):
     call = Mock(return_value=payload)
     clock = FakeClock()
 
     with pytest.raises(GeminiExtractionError) as raised:
-        make_extractor(call, clock).extract(prompt)
+        make_extractor(call, clock).extract(approved_case)
 
     assert raised.value.retryable is False
     assert "Synthetic text outside JSON" not in str(raised.value)
@@ -255,12 +273,12 @@ def test_invalid_or_incomplete_model_responses_are_not_retried(prompt, payload):
     assert clock.sleeps == []
 
 
-def test_pydantic_evidence_requirements_apply_to_model_output(prompt, task_json):
+def test_pydantic_evidence_requirements_apply_to_model_output(approved_case, task_json):
     task_json["tasks"][0]["evidence"]["owner"] = None
     call = Mock(return_value=response(json.dumps(task_json)))
 
     with pytest.raises(GeminiExtractionError, match="invalid task extraction JSON"):
-        make_extractor(call, FakeClock()).extract(prompt)
+        make_extractor(call, FakeClock()).extract(approved_case)
 
     call.assert_called_once()
 
