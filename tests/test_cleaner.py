@@ -5,6 +5,23 @@ import pytest
 from app.cleaner import clean_email_body
 
 
+def test_strikethrough_retains_withdrawn_text_without_marking_the_replacement():
+    html = (
+        '<p><del><s>Send the sample on Friday.</s></del> Send it on Monday.</p>'
+        '<p><span style="text-decoration-line: line-through">Old note</span></p>'
+    )
+
+    result = clean_email_body(html, "html")
+
+    assert (
+        "[Struck-through content] Send the sample on Friday. [End struck-through content]"
+        in result
+    )
+    assert "[End struck-through content] Send it on Monday." in result
+    assert "[Struck-through content] Old note [End struck-through content]" in result
+    assert result.count("[Struck-through content]") == 2
+
+
 class TestBasicCleaning:
     """Verify basic email cleaning behaviour."""
 

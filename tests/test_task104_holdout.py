@@ -22,7 +22,10 @@ def test_holdout_is_disjoint_from_the_original_corpus_and_worked_examples():
     primary_ids = {case["id"] for case in primary["cases"]}
     primary_bodies = {case["email_context"]["body"] for case in primary["cases"]}
     holdout_ids = {case["id"] for case in holdout["cases"]}
-    assert _BENCHMARK["prompts"][_BENCHMARK["default_prompt"]] == EXTRACTION_SYSTEM_INSTRUCTION
+    archived_default = _BENCHMARK["prompts"][_BENCHMARK["default_prompt"]]
+    assert sha256(archived_default.encode("utf-8")).hexdigest() == (
+        "6711b465cb6241ad9f4db3f039c6dbda36ec84829b610c11e89838ef551fc522"
+    )
 
     assert len(holdout["cases"]) == len(holdout_ids) == 14
     assert not (holdout_ids & primary_ids)
@@ -31,6 +34,7 @@ def test_holdout_is_disjoint_from_the_original_corpus_and_worked_examples():
         email = case["email_context"]
         assert email["body"] not in primary_bodies
         assert all(email["body"] not in prompt for prompt in _BENCHMARK["prompts"].values())
+        assert email["body"] not in EXTRACTION_SYSTEM_INSTRUCTION
         assert all(
             address.endswith("@example.invalid")
             for address in [email["sender"]["email"], *email["to"], *email["cc"]]

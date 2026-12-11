@@ -12,7 +12,8 @@
 - Task 101 is in checkpoint `3dabe40` with 307 passing tests. It adds the versioned 50-email labelled synthetic evaluation corpus.
 - Task 102 is in checkpoint `2654751` with 316 passing tests. It adds an offline evaluator for saved extraction results.
 - Task 103 is in checkpoint `11f45f6` with 317 passing tests. It establishes the initial live baseline on all 50 approved synthetic emails.
-- Task 104 benchmarked three prompt variants on the original corpus and a new approved holdout. The baseline stays the default because it detected more tasks.
+- Task 104 benchmarked three prompt variants on the original corpus and a new approved holdout. It retained the baseline at that checkpoint because it detected more tasks.
+- Task 105 paused stronger-model comparison and verified the approved extraction architecture changes on five synthetic cases.
 
 ## Task 95 decisions
 
@@ -123,9 +124,17 @@ The 14-case synthetic holdout was labelled before live measurements. It includes
 - On the original corpus, the baseline reported **65,693 input + 5,041 output = 70,734 tokens**. The first tuned prompt reported **93,343 input + 4,526 output = 97,869 tokens** and took **447.41 seconds** of active batch time. Task 103 did not record elapsed time. On the holdout the baseline used **19,720 tokens in 153.80 seconds** and the first tuned prompt used **27,523 tokens in 120.34 seconds**. The timing difference reflects retry counts as well as response time. All Task 104 trials together reported **419,751 tokens**, with **247 attempts**, **206 responses**, and **1,798.14 seconds** of active batch time.
 - `data/synthetic_emails/task104_benchmark.json` preserves the exact prompt texts, predictions, token counts, and timing for all seven measured runs. The separate holdout corpus contains the reference labels, which stayed local during inference. The live comparison used approved context digests and the same model settings throughout. A single run per prompt and a small holdout limit the generalization claim.
 
+## Task 105 architecture pilot
+
+- The system prompt is 959 characters, down from 4,758. The API still receives the existing structured response schema. Gemini identifies actions and supplies source evidence. A local validator checks grounding, uses explicit owner metadata, and resolves simple relative dates only when it can identify the source and a reliable date anchor. It preserves model review flags and keeps unfamiliar or inconsistent cases available for review. HTML cleaning now marks crossed-out text when the source includes the markup.
+- The model remained `gemini-3.5-flash-lite`, and the five approved outbound contexts and their gate digests stayed intact. The pilot made five requests with zero retries, reporting **1,918 input**, **508 output**, and **2,426 total tokens**. The run took **34.98 seconds** including pacing. Individual responses took **0.80–9.70 seconds**. Per-case baseline token and timing records are unavailable, so this is a measured pilot cost without a paired cost delta.
+- Across the five cases, saved baseline, raw pilot, and locally validated results were **1/5**, **1/5**, and **3/5** exact respectively. Task precision rose from **60% to 75%**, recall held at **75%**, and F1 rose from **66.67% to 75%** on the unchanged evaluator. All five responses were schema-valid. The reference-only email was correctly excluded, the midnight date was corrected, and the missing-timezone date was cleared and flagged. The deadline update still appeared in place of the underlying export action. The dated quote had the correct date but retained an unnecessary model review flag.
+- Replaying the implemented validator against saved Task 103 predictions raised exact cases from **39/50 to 42/50** and matched deadline accuracy from **39/42 to 42/42**. The original-prompt holdout replay rose from **6/14 to 8/14** exact with this narrower production logic. Task detection stayed unchanged across the saved runs. Review also increased for two unsupported evidence excerpts in the first tuned run, causing a net loss of one correct review flag for that run. The previous score files and evaluator were preserved.
+- The permanent suite passed **345 tests**, including the saved pilot score check, and Alembic found no schema drift. Raw and validated synthetic predictions, measurements, and the three comparison reports are in `data/synthetic_emails/task105_architecture_pilot.json`. Five selected cases establish feasibility. They leave whole-corpus accuracy and provider-token savings against a matched baseline unverified.
+
 ## Pending work
 
-- Task 105 is model and reasoning-configuration comparison. Tasks 106–109 remain pending, including final integration checks, documentation, publication, and the Phase 2 handover.
+- The broader Task 105 model comparison stays paused. Tasks 106–109 remain pending, including final integration checks, documentation, publication, and the Phase 2 handover.
 
 ## Mandatory approval before Phase 3
 

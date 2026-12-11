@@ -1,0 +1,508 @@
+{
+  "model": "gemini-3.5-flash-lite",
+  "prompt_sha256": "086ce49c0631320a42a37e46f5fe198f720b0f595ce879d294bee6df63c8a4fa",
+  "wall_seconds": 34.983,
+  "attempts": [
+    {
+      "case_id": "midnight-conversion",
+      "seconds": 1.266,
+      "status": "response",
+      "input_tokens": 364,
+      "output_tokens": 114,
+      "thought_tokens": null,
+      "total_tokens": 478
+    },
+    {
+      "case_id": "missing-timezone",
+      "seconds": 0.796,
+      "status": "response",
+      "input_tokens": 334,
+      "output_tokens": 117,
+      "thought_tokens": null,
+      "total_tokens": 451
+    },
+    {
+      "case_id": "holdout-forward-dated",
+      "seconds": 9.701,
+      "status": "response",
+      "input_tokens": 421,
+      "output_tokens": 123,
+      "thought_tokens": null,
+      "total_tokens": 544
+    },
+    {
+      "case_id": "revised-date",
+      "seconds": 2.458,
+      "status": "response",
+      "input_tokens": 406,
+      "output_tokens": 145,
+      "thought_tokens": null,
+      "total_tokens": 551
+    },
+    {
+      "case_id": "holdout-info-only",
+      "seconds": 3.973,
+      "status": "response",
+      "input_tokens": 393,
+      "output_tokens": 9,
+      "thought_tokens": null,
+      "total_tokens": 402
+    }
+  ],
+  "failures": {},
+  "metrics": {
+    "baseline": {
+      "cases": 5,
+      "cases_with_predictions": 5,
+      "exact_cases": 1,
+      "exact_case_rate": 0.2,
+      "no_task_cases": 1,
+      "correct_no_task_cases": 0,
+      "no_task_accuracy": 0.0,
+      "task_detection": {
+        "true_positives": 3,
+        "false_positives": 2,
+        "false_negatives": 1,
+        "precision": 0.6,
+        "recall": 0.75,
+        "f1": 0.6666666666666666
+      },
+      "matched_field_accuracy": {
+        "owner": {
+          "correct": 3,
+          "total": 3,
+          "accuracy": 1.0
+        },
+        "due_date": {
+          "correct": 1,
+          "total": 3,
+          "accuracy": 0.3333333333333333
+        },
+        "priority": {
+          "correct": 3,
+          "total": 3,
+          "accuracy": 1.0
+        },
+        "requires_review": {
+          "correct": 2,
+          "total": 3,
+          "accuracy": 0.6666666666666666
+        }
+      },
+      "per_case": {
+        "midnight-conversion": {
+          "prediction_supplied": true,
+          "exact_match": false,
+          "matched_tasks": 1,
+          "missing_tasks": [],
+          "unexpected_tasks": [],
+          "field_mismatches": [
+            {
+              "expected_task": "Export the practice chart",
+              "predicted_task": "Export the practice chart",
+              "fields": [
+                "due_date"
+              ]
+            }
+          ]
+        },
+        "missing-timezone": {
+          "prediction_supplied": true,
+          "exact_match": false,
+          "matched_tasks": 1,
+          "missing_tasks": [],
+          "unexpected_tasks": [],
+          "field_mismatches": [
+            {
+              "expected_task": "Send the sample log",
+              "predicted_task": "Send the sample log",
+              "fields": [
+                "due_date",
+                "requires_review"
+              ]
+            }
+          ]
+        },
+        "holdout-forward-dated": {
+          "prediction_supplied": true,
+          "exact_match": true,
+          "matched_tasks": 1,
+          "missing_tasks": [],
+          "unexpected_tasks": [],
+          "field_mismatches": []
+        },
+        "revised-date": {
+          "prediction_supplied": true,
+          "exact_match": false,
+          "matched_tasks": 0,
+          "missing_tasks": [
+            "Send the mock export"
+          ],
+          "unexpected_tasks": [
+            "Move mock export deadline to 16 December 2026"
+          ],
+          "field_mismatches": []
+        },
+        "holdout-info-only": {
+          "prediction_supplied": true,
+          "exact_match": false,
+          "matched_tasks": 0,
+          "missing_tasks": [],
+          "unexpected_tasks": [
+            "Make new practice arrows"
+          ],
+          "field_mismatches": []
+        }
+      }
+    },
+    "raw": {
+      "cases": 5,
+      "cases_with_predictions": 5,
+      "exact_cases": 1,
+      "exact_case_rate": 0.2,
+      "no_task_cases": 1,
+      "correct_no_task_cases": 1,
+      "no_task_accuracy": 1.0,
+      "task_detection": {
+        "true_positives": 3,
+        "false_positives": 1,
+        "false_negatives": 1,
+        "precision": 0.75,
+        "recall": 0.75,
+        "f1": 0.75
+      },
+      "matched_field_accuracy": {
+        "owner": {
+          "correct": 3,
+          "total": 3,
+          "accuracy": 1.0
+        },
+        "due_date": {
+          "correct": 1,
+          "total": 3,
+          "accuracy": 0.3333333333333333
+        },
+        "priority": {
+          "correct": 3,
+          "total": 3,
+          "accuracy": 1.0
+        },
+        "requires_review": {
+          "correct": 1,
+          "total": 3,
+          "accuracy": 0.3333333333333333
+        }
+      },
+      "per_case": {
+        "midnight-conversion": {
+          "prediction_supplied": true,
+          "exact_match": false,
+          "matched_tasks": 1,
+          "missing_tasks": [],
+          "unexpected_tasks": [],
+          "field_mismatches": [
+            {
+              "expected_task": "Export the practice chart",
+              "predicted_task": "Export the practice chart",
+              "fields": [
+                "due_date"
+              ]
+            }
+          ]
+        },
+        "missing-timezone": {
+          "prediction_supplied": true,
+          "exact_match": false,
+          "matched_tasks": 1,
+          "missing_tasks": [],
+          "unexpected_tasks": [],
+          "field_mismatches": [
+            {
+              "expected_task": "Send the sample log",
+              "predicted_task": "Send the sample log",
+              "fields": [
+                "due_date",
+                "requires_review"
+              ]
+            }
+          ]
+        },
+        "holdout-forward-dated": {
+          "prediction_supplied": true,
+          "exact_match": false,
+          "matched_tasks": 1,
+          "missing_tasks": [],
+          "unexpected_tasks": [],
+          "field_mismatches": [
+            {
+              "expected_task": "Send the mock lighting plan",
+              "predicted_task": "Send the mock lighting plan",
+              "fields": [
+                "requires_review"
+              ]
+            }
+          ]
+        },
+        "revised-date": {
+          "prediction_supplied": true,
+          "exact_match": false,
+          "matched_tasks": 0,
+          "missing_tasks": [
+            "Send the mock export"
+          ],
+          "unexpected_tasks": [
+            "Move the mock export deadline to 16 December 2026"
+          ],
+          "field_mismatches": []
+        },
+        "holdout-info-only": {
+          "prediction_supplied": true,
+          "exact_match": true,
+          "matched_tasks": 0,
+          "missing_tasks": [],
+          "unexpected_tasks": [],
+          "field_mismatches": []
+        }
+      }
+    },
+    "validated": {
+      "cases": 5,
+      "cases_with_predictions": 5,
+      "exact_cases": 3,
+      "exact_case_rate": 0.6,
+      "no_task_cases": 1,
+      "correct_no_task_cases": 1,
+      "no_task_accuracy": 1.0,
+      "task_detection": {
+        "true_positives": 3,
+        "false_positives": 1,
+        "false_negatives": 1,
+        "precision": 0.75,
+        "recall": 0.75,
+        "f1": 0.75
+      },
+      "matched_field_accuracy": {
+        "owner": {
+          "correct": 3,
+          "total": 3,
+          "accuracy": 1.0
+        },
+        "due_date": {
+          "correct": 3,
+          "total": 3,
+          "accuracy": 1.0
+        },
+        "priority": {
+          "correct": 3,
+          "total": 3,
+          "accuracy": 1.0
+        },
+        "requires_review": {
+          "correct": 2,
+          "total": 3,
+          "accuracy": 0.6666666666666666
+        }
+      },
+      "per_case": {
+        "midnight-conversion": {
+          "prediction_supplied": true,
+          "exact_match": true,
+          "matched_tasks": 1,
+          "missing_tasks": [],
+          "unexpected_tasks": [],
+          "field_mismatches": []
+        },
+        "missing-timezone": {
+          "prediction_supplied": true,
+          "exact_match": true,
+          "matched_tasks": 1,
+          "missing_tasks": [],
+          "unexpected_tasks": [],
+          "field_mismatches": []
+        },
+        "holdout-forward-dated": {
+          "prediction_supplied": true,
+          "exact_match": false,
+          "matched_tasks": 1,
+          "missing_tasks": [],
+          "unexpected_tasks": [],
+          "field_mismatches": [
+            {
+              "expected_task": "Send the mock lighting plan",
+              "predicted_task": "Send the mock lighting plan",
+              "fields": [
+                "requires_review"
+              ]
+            }
+          ]
+        },
+        "revised-date": {
+          "prediction_supplied": true,
+          "exact_match": false,
+          "matched_tasks": 0,
+          "missing_tasks": [
+            "Send the mock export"
+          ],
+          "unexpected_tasks": [
+            "Move the mock export deadline to 16 December 2026"
+          ],
+          "field_mismatches": []
+        },
+        "holdout-info-only": {
+          "prediction_supplied": true,
+          "exact_match": true,
+          "matched_tasks": 0,
+          "missing_tasks": [],
+          "unexpected_tasks": [],
+          "field_mismatches": []
+        }
+      }
+    }
+  },
+  "raw_predictions": {
+    "midnight-conversion": {
+      "tasks": [
+        {
+          "title": "Export the practice chart",
+          "owner": "Lee",
+          "due_date": "2026-12-12",
+          "priority": "normal",
+          "evidence": {
+            "task": "export the practice chart",
+            "owner": "Lee",
+            "deadline": "tomorrow",
+            "priority": null
+          },
+          "requires_review": false
+        }
+      ]
+    },
+    "missing-timezone": {
+      "tasks": [
+        {
+          "title": "Send the sample log",
+          "owner": "Alex",
+          "due_date": "2026-12-12",
+          "priority": "normal",
+          "evidence": {
+            "task": "Alex, send the sample log tomorrow.",
+            "owner": "Alex",
+            "deadline": "tomorrow",
+            "priority": null
+          },
+          "requires_review": false
+        }
+      ]
+    },
+    "holdout-forward-dated": {
+      "tasks": [
+        {
+          "title": "Send the mock lighting plan",
+          "owner": "Jules",
+          "due_date": "2027-01-17",
+          "priority": "normal",
+          "evidence": {
+            "task": "Send the mock lighting plan in two days.",
+            "owner": "Jules",
+            "deadline": "in two days",
+            "priority": null
+          },
+          "requires_review": true
+        }
+      ]
+    },
+    "revised-date": {
+      "tasks": [
+        {
+          "title": "Move the mock export deadline to 16 December 2026",
+          "owner": "Lee",
+          "due_date": "2026-12-16",
+          "priority": "normal",
+          "evidence": {
+            "task": "Lee, move the mock export deadline to 16 December 2026.",
+            "owner": "Lee",
+            "deadline": "16 December 2026",
+            "priority": null
+          },
+          "requires_review": false
+        }
+      ]
+    },
+    "holdout-info-only": {
+      "tasks": []
+    }
+  },
+  "validated_predictions": {
+    "midnight-conversion": {
+      "tasks": [
+        {
+          "title": "Export the practice chart",
+          "owner": "Lee",
+          "due_date": "2026-12-13",
+          "priority": "normal",
+          "evidence": {
+            "task": "export the practice chart",
+            "owner": "Lee",
+            "deadline": "tomorrow",
+            "priority": null
+          },
+          "requires_review": false
+        }
+      ]
+    },
+    "missing-timezone": {
+      "tasks": [
+        {
+          "title": "Send the sample log",
+          "owner": "Alex",
+          "due_date": null,
+          "priority": "normal",
+          "evidence": {
+            "task": "Alex, send the sample log tomorrow.",
+            "owner": "Alex",
+            "deadline": "tomorrow",
+            "priority": null
+          },
+          "requires_review": true
+        }
+      ]
+    },
+    "holdout-forward-dated": {
+      "tasks": [
+        {
+          "title": "Send the mock lighting plan",
+          "owner": "Jules",
+          "due_date": "2027-01-17",
+          "priority": "normal",
+          "evidence": {
+            "task": "Send the mock lighting plan in two days.",
+            "owner": "Jules",
+            "deadline": "in two days",
+            "priority": null
+          },
+          "requires_review": true
+        }
+      ]
+    },
+    "revised-date": {
+      "tasks": [
+        {
+          "title": "Move the mock export deadline to 16 December 2026",
+          "owner": "Lee",
+          "due_date": "2026-12-16",
+          "priority": "normal",
+          "evidence": {
+            "task": "Lee, move the mock export deadline to 16 December 2026.",
+            "owner": "Lee",
+            "deadline": "16 December 2026",
+            "priority": null
+          },
+          "requires_review": false
+        }
+      ]
+    },
+    "holdout-info-only": {
+      "tasks": []
+    }
+  }
+}

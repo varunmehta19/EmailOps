@@ -19,6 +19,7 @@ from pydantic import ValidationError
 
 from app.extraction_prompt import EXTRACTION_SYSTEM_INSTRUCTION
 from app.extraction_schemas import TaskExtractionResult
+from app.extraction_validation import validate_extraction
 from app.synthetic_email_gate import SyntheticEmailGateError, load_approved_email_context
 
 
@@ -132,7 +133,7 @@ class GeminiExtractor:
         try:
             response = self._generate(email_context, run_id)
             status = "response_invalid"
-            result = self._validate_response(response)
+            result = validate_extraction(self._validate_response(response), email_context)
             status = "succeeded"
             return result
         finally:

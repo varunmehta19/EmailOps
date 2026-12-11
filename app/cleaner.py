@@ -47,6 +47,11 @@ DEVICE_SIGNATURE_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+STRIKETHROUGH_STYLE = re.compile(
+    r"(?:^|;)\s*text-decoration(?:-line)?\s*:[^;]*\bline-through\b",
+    re.IGNORECASE,
+)
+
 
 def remove_non_content_elements(soup: BeautifulSoup) -> None:
     """Remove non-content HTML elements and explicitly hidden elements."""
@@ -148,11 +153,28 @@ def preserve_quoted_content(soup: BeautifulSoup) -> None:
         quote.insert_after("\n[End quoted content]\n")
 
 
+def preserve_strikethrough(soup: BeautifulSoup) -> None:
+    """Retain the visual distinction of crossed-out text in HTML email."""
+    marked: set[int] = set()
+    for element in soup.find_all(True):
+        if not (
+            element.name in {"s", "strike", "del"}
+            or STRIKETHROUGH_STYLE.search(str(element.get("style", "")))
+        ):
+            continue
+        if any(id(parent) in marked for parent in element.parents):
+            continue
+        marked.add(id(element))
+        element.insert_before(" [Struck-through content] ")
+        element.insert_after(" [End struck-through content] ")
+
+
 def html_to_text(body: str) -> str:
     """Convert HTML into readable text while retaining useful structure."""
     soup = BeautifulSoup(body, "html.parser")
 
     remove_non_content_elements(soup)
+    preserve_strikethrough(soup)
     preserve_image_descriptions(soup)
     preserve_hyperlinks(soup)
     preserve_lists(soup)

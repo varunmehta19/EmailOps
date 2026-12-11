@@ -160,6 +160,7 @@ def test_sdk_sends_schema_with_separate_email_context_through_mock_transport(
     sent = requests[0]
     assert sent["contents"][0]["parts"][0]["text"] == prompt.email_context
     assert sent["systemInstruction"]["parts"][0]["text"] == prompt.system_instruction
+    assert "JSON Schema" not in sent["systemInstruction"]["parts"][0]["text"]
     config = sent["generationConfig"]
     assert config["responseMimeType"] == "application/json"
     assert config["responseJsonSchema"] == TaskExtractionResult.model_json_schema()
