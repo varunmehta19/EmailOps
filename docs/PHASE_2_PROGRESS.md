@@ -1,5 +1,7 @@
 # EmailOps Phase 2 progress
 
+**Phase 2 is complete. Tasks 85–109 are closed.** Development is paused after Task 109. [Final Phase 2 handover](PHASE_2_HANDOVER.md)
+
 ## Completed work
 
 - Tasks 1–94 are in checkpoint `914a2d2`. The checkpoint covers the Outlook and MySQL foundation, local email cleaning and classification, preprocessing persistence, and the structured extraction schemas. Its permanent suite passed 185 tests.
@@ -219,23 +221,35 @@ git diff --cached --check
 git ls-remote --exit-code origin refs/heads/main
 ```
 
-## Pending work
+## Task 109 closure
 
+- Task 108 was approved at implementation checkpoint `a3288fec8f63204510d9510b45f644631ceda552`. Task 109 consolidated the architecture, model and prompt decisions, evaluation and verification results, deferred work, and resume instructions in the [final handover](PHASE_2_HANDOVER.md). The closure commit contains documentation only.
+- The last approved verification remains **408 passing permanent tests**, including all six MySQL tests. Database revision and migration head both match `b8f63a2d901e` with no schema drift. No regression, benchmark, live Gemini or live Outlook run was repeated for the handover.
 - Keep the historical offline review on hold, including the 18 recorded reference-label conflicts, remaining complex-email deadline regressions, and other unresolved local accuracy findings. Preserve historical labels and scores. No additional live testing or benchmark reruns are planned.
-- Task 109 handover remains pending. Phase 2 is awaiting handover and Phase 3 has not started.
 
 ## Mandatory approval before Phase 3
 
-After Task 109, stop for the user's review before starting Phase 3. The final-project cleanup decision below supersedes the previous pre-Phase-3 cleanup reminder. Keep `AGENTS.md` and other legitimate development instructions during the remaining phases.
+Task 109 is complete. Stop and wait for the user's explicit instructions before any further EmailOps development. Keep `AGENTS.md` and other legitimate development instructions during the remaining phases.
 
-## Mandatory final-project cleanup and verification
+## Mandatory final-project reminders
+
+Carry both requirements into every subsequent phase handover, including when resuming in a new conversation. Before declaring the entire project complete, explicitly remind the user about both reviews. Neither review is authorized by closing Phase 2.
+
+### Mandatory final-project cleanup and verification
 
 Defer full repository and local project folder cleanup until the entire EmailOps project is otherwise complete. Carry this requirement into every subsequent phase handover and revisit it before declaring the project complete. Keep existing legitimate files, folders, instructions, documentation, synthetic datasets, evaluation records, and permanent tests in place until that review.
 
-1. Inventory all local project files and folders, Git-tracked files, GitHub repository contents, previously committed files, and Git history.
+1. Inventory all local project files and folders, including scripts, logs, caches and generated artifacts. Inventory Git-tracked files and current GitHub repository contents, and review previously committed or deleted files and Git history.
 2. Classify files needed for execution, testing, documentation, and development. Identify unnecessary, redundant, and temporary files. Review `AGENTS.md` and other AI-specific development instructions, and identify documentation that can be consolidated.
-3. Decide which files belong locally, on GitHub, in both places, or in neither. Obtain explicit user approval before archiving or removing files or rewriting history. Review whether history cleanup is necessary.
+3. Decide which files belong locally, on GitHub, in both places, or in neither. Obtain explicit user approval before archiving, removing or untracking files or rewriting history. Review whether history cleanup is necessary.
 4. Verify that credentials, authentication tokens, real email content, and other sensitive data are absent from material exposed through Git or GitHub. Existing secret protections continue to apply when retaining local files.
 5. After any approved cleanup, run the complete regression suite, verify the final local and GitHub repositories are synchronized, and review the project structure for clarity and completeness.
 
-Task 108 does not perform the cleanup or change `AGENTS.md`.
+### Mandatory final-project extensive offline accuracy review
+
+- Revisit the offline review at full project completion, or earlier only if the user explicitly requests it. Review complex, long and threaded emails, multiple recipients and CC, multiple actions, complete deliverable scope, ownership and recipient mapping, updated and ambiguous dates, quoted or forwarded deadline anchors, conditional work, cancellations, completion and uncertainty. Include known deadline regressions, historical reference-label conflicts, and evaluation matching discrepancies.
+- Start from a verified baseline and Git checkpoint. Preserve the existing system, configuration, security boundaries, historical evaluation results and original labels. Use saved predictions and synthetic data where possible and separate model errors from validation, evaluator and label limitations.
+- Implement improvements only if needed and approved. Prefer narrowly supported prompt, Python validation, preprocessing or evaluation changes. Avoid brittle rules and unnecessary complexity. Protect simple-email performance and compare against the baseline with the full permanent regression suite. Additional synthetic cases or stronger models are options when justified by offline evidence.
+- Obtain explicit approval before live API experiments, paid services or billing changes, major architecture changes, model replacement, security-boundary changes, or broad production extraction changes. If the existing system is sufficient, document that conclusion and preserve it.
+
+Complete the development phases first. Then revisit offline accuracy, implement necessary approved improvements and verify existing behavior. Perform the approved local and GitHub cleanup, including the review of `AGENTS.md` and unnecessary development files. Finish security, database and regression checks, synchronize local and GitHub repositories, finalize the academic documentation and demonstration, and only then declare the whole project complete. [Full completion sequence](PHASE_2_HANDOVER.md#future-full-project-completion-sequence)

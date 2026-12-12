@@ -2,6 +2,8 @@
 
 EmailOps is an academic prototype for turning email requests and commitments into structured tasks. Phase 2 adds local preprocessing, context preparation, synthetic-only Gemini extraction, and offline evaluation. The integrated Outlook workflow currently ends at preprocessing.
 
+**Phase 2 is complete.** Development is paused after Task 109. [Phase 2 handover and final-project reminders](docs/PHASE_2_HANDOVER.md)
+
 ## Architecture and current scope
 
 ```mermaid
