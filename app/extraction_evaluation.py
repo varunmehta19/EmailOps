@@ -19,6 +19,7 @@ _ACTION_TOKEN = re.compile(r"[^\W_]+(?:[./@_'’:-][^\W_]+)*|[-+&%#=<>]")
 _PERSON_NAME = re.compile(r"[^\W\d_]+(?:[ '-][^\W\d_]+)*")
 _MAILBOX = re.compile(r"([^\s@<>]+)@([^\s@<>]+\.[^\s@<>]+)")
 _NAMED_HEADER = re.compile(r"^(?:From|To|Cc):\s*([^\n<>:]+?)\s*<([^\n<>]+)>\s*$", re.M | re.I)
+_EVENT_NOUNS = {"meeting", "session", "workshop", "briefing", "call", "training", "review"}
 
 
 def _words(text: str) -> str:
@@ -97,7 +98,8 @@ def _offsets(longer: tuple[str, ...], shorter: tuple[str, ...]) -> set[int]:
 
 def _match_tasks_with_context(
     expected: list[ExtractedTask], predicted: list[ExtractedTask], context: dict,
-) -> tuple[dict[int, int], bool]:
+    *, conservative: bool,
+) -> tuple[dict[int, int], dict[tuple[int, int], str], bool]:
     """Match the normalized action scope; use grounded evidence to distinguish duplicates."""
     sources = [
         _action_tokens(source) for field in ("subject", "body")
@@ -115,26 +117,86 @@ def _match_tasks_with_context(
             (section, start + offset) for section, start in positions
             for offset in _offsets(quote, title)
         }
-        return title, quote if positions else (), anchors
+        return title, quote if positions else (), anchors, positions
 
     reference = [describe(t) for t in expected]
     prediction = [describe(t) for t in predicted]
     candidates = []
+    scope = {}
     ambiguous = False
-    for title, quote, anchors in reference:
+    for i, (title, quote, anchors, positions) in enumerate(reference):
         ranked = []
-        for j, (other_title, other_quote, other_anchors) in enumerate(prediction):
-            if not title or title != other_title:
+        for j, (other_title, other_quote, other_anchors, other_positions) in enumerate(prediction):
+            if not title or not other_title:
                 continue
             shared = bool(anchors & other_anchors)
-            if anchors and other_anchors and not shared:
+            if title == other_title and anchors and other_anchors and not shared:
                 # Distinct, independently sourced instances of the same action label.
                 continue
-            ranked.append((2 if quote and quote == other_quote else int(shared), j))
+            same_evidence = bool(quote and quote == other_quote)
+            if title == other_title:
+                decision = "complete"
+                strength = 4 if same_evidence else 3 if shared else 2
+            elif conservative:
+                continue
+            else:
+                shorter = min((title, other_title), key=len)
+                anchored = {
+                    (section, start + offset) for section, start in positions
+                    for offset in _offsets(quote, shorter)
+                }
+                other_anchored = {
+                    (section, start + offset) for section, start in other_positions
+                    for offset in _offsets(other_quote, shorter)
+                }
+                decision = _compare_scope(
+                    title, other_title, same_evidence or bool(anchored & other_anchored),
+                    bool(other_quote), sources, expected[i], predicted[j],
+                )
+                if decision is None:
+                    continue
+                strength = int(decision == "complete")
+            scope[i, j] = decision
+            ranked.append((strength, j))
         ranked.sort(key=lambda pair: -pair[0])
         ambiguous |= len(ranked) > 1 and ranked[0][0] == ranked[1][0]
         candidates.append([j for _, j in ranked])
-    return _assign_tasks(candidates, prefer_free=True), ambiguous
+    return _assign_tasks(candidates, prefer_free=True), scope, ambiguous
+
+
+def _compare_scope(
+    left: tuple[str, ...], right: tuple[str, ...], same_evidence: bool, prediction_grounded: bool,
+    sources: list[tuple[str, ...]], reference: ExtractedTask, prediction: ExtractedTask,
+) -> str | None:
+    # Shared evidence can link alternate descriptions, but it cannot erase an action.
+    if not same_evidence and not (
+        prediction_grounded and any(_offsets(source, left) for source in sources)
+    ):
+        return None
+    shorter, longer = sorted((left, right), key=len)
+    if "and" in longer and len(shorter) >= 2 and longer[-len(shorter):] == shorter:
+        prefix = longer[:-len(shorter)]
+        if (prefix[-1:] == ("and",) and len(prefix) >= 2
+                and not {"not", "never", "without", "cancel", "instead"} & set(prefix)):
+            return "incomplete"
+    if not same_evidence:
+        return None
+    if longer[:len(shorter)] == shorter and len(shorter) >= 2:
+        suffix = longer[len(shorter):]
+        if suffix[:1] == ("for",) and suffix[-1] in _EVENT_NOUNS:
+            if not {"and", "or", "without", "not", "instead"} & set(suffix):
+                return "complete"
+        for task in (reference, prediction):
+            deadline = _action_tokens(task.evidence.deadline or "")
+            if suffix and suffix in (deadline, deadline[1:] if deadline[:1] == ("by",) else ()):
+                return "complete"
+    # A reassignment can refer to an earlier task. Its evidence and overlapping
+    # action term support detection, while the underlying scope still needs review.
+    if right[:2] == ("take", "over") and left[0] in right[2:] and any(
+        _offsets(source, left) for source in sources
+    ):
+        return "uncertain"
+    return None
 
 
 def _match_tasks(
@@ -196,6 +258,7 @@ def evaluate(
     predictions: dict[str, TaskExtractionResult],
     *,
     contexts: dict[str, dict] | None = None,
+    conservative: bool = False,
 ) -> dict:
     """Score results, using the original strict matcher unless contexts are supplied."""
     unknown = sorted(predictions.keys() - references.keys())
@@ -203,7 +266,7 @@ def evaluate(
         raise ValueError(f"Unknown prediction case IDs: {', '.join(unknown)}")
 
     fields = Counter()
-    matched = expected_count = predicted_count = exact = no_task = no_task_correct = 0
+    matched = expected_count = predicted_count = exact = no_task = no_task_correct = complete = 0
     cases = {}
     for case_id, reference in references.items():
         expected = reference.tasks
@@ -213,7 +276,9 @@ def evaluate(
         if contexts is None:
             pairs = _match_tasks(expected, predicted)
         else:
-            pairs, ambiguous = _match_tasks_with_context(expected, predicted, context)
+            pairs, scope, ambiguous = _match_tasks_with_context(
+                expected, predicted, context, conservative=conservative,
+            )
             aliases = _owner_aliases(context)
         used_predictions = set(pairs.values())
         missing = [task.title for i, task in enumerate(expected) if i not in pairs]
@@ -237,7 +302,12 @@ def evaluate(
                     "fields": differences,
                 })
 
-        is_exact = supplied and not (missing or unexpected or mismatches)
+        scope_differences = [] if contexts is None or conservative else [
+            {"expected_task": expected[i].title, "predicted_task": predicted[j].title, "scope": scope[i, j]}
+            for i, j in sorted(pairs.items()) if scope[i, j] != "complete"
+        ]
+        complete += len(pairs) - len(scope_differences)
+        is_exact = supplied and not (missing or unexpected or mismatches or scope_differences)
         matched += len(pairs)
         expected_count += len(expected)
         predicted_count += len(predicted)
@@ -260,9 +330,13 @@ def evaluate(
                 review.append("Multiple equally supported matches for a normalized action title.")
             if any("owner" in difference["fields"] for difference in mismatches):
                 review.append("Different owner values; check identity and assignment in the source.")
+            if any(item["scope"] == "uncertain" for item in scope_differences):
+                review.append("Detected action refers to an earlier assignment; verify full scope.")
             cases[case_id]["manual_assessment"] = review
+            if not conservative:
+                cases[case_id]["scope_differences"] = scope_differences
 
-    return {
+    report = {
         "cases": len(references),
         "cases_with_predictions": len(predictions),
         "exact_cases": exact,
@@ -288,6 +362,11 @@ def evaluate(
         },
         "per_case": cases,
     }
+    if contexts is not None and not conservative:
+        report["complete_action_scope"] = {
+            "correct": complete, "total": matched, "accuracy": _rate(complete, matched),
+        }
+    return report
 
 
 def _unique_keys(pairs: list[tuple[str, object]]) -> dict:
@@ -341,7 +420,11 @@ def main() -> int:
         predictions = {key: _parse_result(value, key) for key, value in saved.items()}
         report = evaluate(references, predictions)
         if args.compare:
-            report = {"strict": report, "improved": evaluate(references, predictions, contexts=contexts)}
+            report = {
+                "strict": report,
+                "conservative": evaluate(references, predictions, contexts=contexts, conservative=True),
+                "improved": evaluate(references, predictions, contexts=contexts),
+            }
     except (OSError, ValueError) as error:
         parser.error(str(error))
 

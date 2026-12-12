@@ -138,8 +138,16 @@ The 14-case synthetic holdout was labelled before live measurements. It includes
 - [The offline evaluation review](PHASE_2_EVALUATION_REVIEW.md) covers 24 saved runs or stages across 69 distinct cases, with per-category denominators and separate manual findings. All archived Task 104 and Task 105 pilot strict summaries reproduced. On Task 103, exact matches rose from **39/50 to 40/50** under the improved scorer. Manual assessment found **43/44** expected actions. No source case has enough metadata to confirm simple status, and Configuration C has only one potentially simple case.
 - **358 permanent tests passed**, including 13 new evaluator regressions and all six MySQL integration tests. All reevaluation was offline. Original datasets, labels, predictions, and historical metrics were preserved.
 
+## Local accuracy verification before the simple-email experiment
+
+- The improved offline evaluator restores grounded evidence matching for supported task descriptions and reports complete action scope separately. The legacy strict and conservative scoring modes remain reproducible. The Task 103 automated task F1 is **95.45% strict**, **90.91% conservative**, and **95.45% improved** on the same saved results. Manual task F1 remains **97.73%**.
+- Local validation now checks deadline evidence against the relevant message and timezone, handles supported relative and absolute dates and exclusive calendar cutoffs, and applies task-specific priority. The approved extraction rule gives High precedence over low-urgency wording when the deadline is within two local calendar days.
+- **399 permanent tests passed**, including all six MySQL integration tests. The offline replay covered 13 saved runs or configurations across 69 distinct emails. On the five-email Configuration C replay, manual exact emails improved from **2/5 to 4/5**. The remaining output omitted preparation from the revised presentation task. The archived labels are preserved, with 18 conflicts against the current rules documented separately in the Downloads review.
+- All ten prepared experiment digests matched the original review, and all ten reference outputs passed an unchanged local round trip. The experiment remains on hold pending explicit approval. No external AI requests or Git publication occurred.
+
 ## Pending work
 
+- After the authorized ten-email comparison, resume offline review of the 18 historical reference-label conflicts, remaining complex-email deadline regressions, and unresolved findings in the local accuracy review. Preserve the original labels and report policy differences separately.
 - The broader Task 105 model comparison stays paused. Tasks 106–109 remain pending, including final integration checks, documentation, publication, and the Phase 2 handover.
 
 ## Mandatory approval before Phase 3

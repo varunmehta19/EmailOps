@@ -134,6 +134,168 @@ def test_uses_exact_metadata_spelling_for_same_address():
     assert task.owner == "alex@example.invalid"
 
 
+@pytest.mark.parametrize(("wording", "excerpt", "expected", "priority"), [
+    ("today", "today", date(2026, 12, 12), "high"),
+    ("by tomorrow", "tomorrow", date(2026, 12, 13), "high"),
+    ("in 2 days", "in 2 days", date(2026, 12, 14), "high"),
+    ("in three days", "in three days", date(2026, 12, 15), "normal"),
+    ("by Tuesday", "by Tuesday", date(2026, 12, 15), "normal"),
+    ("by December 18", "December 18", date(2026, 12, 18), "normal"),
+    ("by 2026-12-18", "2026-12-18", date(2026, 12, 18), "normal"),
+    ("on 18 December 2026", "18 December 2026", date(2026, 12, 18), "normal"),
+    ("before 18 December", "before 18 December", date(2026, 12, 17), "normal"),
+    ("before 18 December", "18 December", date(2026, 12, 17), "normal"),
+    ("on or before 18 December", "18 December", date(2026, 12, 18), "normal"),
+    ("before 1 January 2027", "before 1 January 2027", date(2026, 12, 31), "normal"),
+    ("by 11 December 2026", "11 December 2026", date(2026, 12, 11), "normal"),
+])
+def test_resolves_grounded_deadlines_in_current_multiline_body(wording, excerpt, expected, priority):
+    task = validate("midnight-conversion", email={
+        "body": f"Hi Lee,\n\nPlease export the practice chart {wording}.\n\nThanks!",
+    }, fields={"due_date": "2026-12-18"}, evidence={
+        "task": "export the practice chart", "deadline": excerpt,
+    })
+    assert task.due_date == expected
+    assert task.priority == priority
+    assert task.evidence.priority == (excerpt if priority == "high" else None)
+    assert task.requires_review is False
+
+
+@pytest.mark.parametrize("phrase", [
+    "29 February 2027", "03/04/2027", "Monday, 18 December 2026",
+    "10 December", "next Friday",
+])
+def test_clears_a_guessed_value_for_an_ambiguous_or_invalid_date(phrase):
+    task = validate("midnight-conversion", email={"body": f"Lee, export the practice chart by {phrase}."},
+                    fields={"due_date": "2026-12-18"},
+                    evidence={"task": "export the practice chart", "deadline": phrase})
+    assert task.due_date is None
+    assert task.requires_review
+
+
+def test_unrelated_date_and_priority_do_not_leak_between_tasks_in_one_sentence():
+    raw = {"tasks": [
+        {"title": "Check the roster", "owner": "Lee", "due_date": "2026-12-13", "priority": "high",
+         "requires_review": False,
+         "evidence": {"task": "Lee, check the roster", "owner": "Lee",
+                      "deadline": "tomorrow", "priority": "urgent"}},
+        {"title": "Post the memo", "owner": "Alex", "due_date": None, "priority": "normal",
+         "requires_review": False,
+         "evidence": {"task": "Alex, urgently post the memo by tomorrow", "owner": "Alex",
+                      "deadline": "tomorrow", "priority": None}},
+    ]}
+    context = {**_CASES["midnight-conversion"]["email_context"],
+               "body": "Lee, check the roster and Alex, urgently post the memo by tomorrow."}
+    result = validate_extraction(TaskExtractionResult.model_validate_json(json.dumps(raw)), json.dumps(context))
+    first, second = result.tasks
+    assert (first.due_date, first.priority, first.requires_review) == (None, "normal", True)
+    assert (second.due_date, second.priority, second.requires_review) == (date(2026, 12, 13), "high", False)
+    TaskExtractionResult.model_validate_json(result.model_dump_json())
+
+
+@pytest.mark.parametrize(("body", "expected", "cue"), [
+    ("Lee, export the practice chart. There is no rush.", "low", "no rush"),
+    ("Lee, export the practice chart whenever you have time.", "low", "whenever you have time"),
+    ("Lee, urgently export the practice chart.", "high", "urgently"),
+    ("Lee, export the practice chart. Cancel the earlier urgent request.", "normal", None),
+])
+def test_derives_priority_from_the_relevant_action(body, expected, cue):
+    task = validate("midnight-conversion", email={"body": body},
+                    evidence={"task": "export the practice chart", "deadline": None})
+    assert (task.priority, task.evidence.priority) == (expected, cue)
+
+
+def test_near_deadline_takes_precedence_over_no_rush():
+    task = validate("midnight-conversion", email={
+        "body": "Lee, export the practice chart by tomorrow. There is no rush.",
+    }, evidence={"task": "export the practice chart", "deadline": "by tomorrow"})
+    assert task.due_date == date(2026, 12, 13)
+    assert (task.priority, task.evidence.priority) == ("high", "by tomorrow")
+
+
+def test_undated_outlook_quote_cannot_borrow_the_current_timestamp():
+    task = validate("midnight-conversion", email={"body": (
+        "Please proceed.\n\nFrom: Alex\nSent: 10 December 2026, 9:00 AM\nTo: Lee\n"
+        "Subject: Earlier request\n\nLee, export the practice chart by tomorrow."
+    )}, fields={"due_date": "2026-12-13"}, evidence={
+        "task": "export the practice chart", "deadline": "by tomorrow",
+    })
+    assert task.due_date is None
+    assert task.requires_review
+
+
+def test_crossed_out_action_cannot_drive_priority_or_date():
+    task = validate("midnight-conversion", email={
+        "body": "[Struck-through content] Lee, urgently export the practice chart by tomorrow. [End struck-through content]",
+    }, fields={"due_date": "2026-12-13"}, evidence={
+        "task": "export the practice chart", "deadline": "by tomorrow",
+    })
+    assert task.due_date is None and task.priority == "normal"
+    assert task.requires_review
+
+
+@pytest.mark.parametrize(("case_id", "evidence", "day"), [
+    ("revised-owner", {"task": "audit the sample checklist", "deadline": "18 December 2026"}, date(2026, 12, 18)),
+    ("renewed-quote", {"task": "Review the staging plan", "deadline": "14 December 2026"}, date(2026, 12, 14)),
+    ("forward-adopted", {"deadline": "today"}, date(2026, 12, 11)),
+    ("name-in-subject", {"deadline": "The deadline for this inspection is 19 December 2026."}, date(2026, 12, 19)),
+    ("link-evidence", {"deadline": "16 December 2026"}, date(2026, 12, 16)),
+])
+def test_cross_field_and_renewed_deadline_evidence_stays_grounded(case_id, evidence, day):
+    task = validate(case_id, evidence=evidence)
+    assert task.due_date == day
+    assert not task.requires_review
+
+
+def test_case_only_evidence_is_corrected_to_the_unique_source_spelling():
+    task = validate("three-actions", evidence={"task": "Back up the example settings"})
+    assert task.evidence.task == "back up the example settings"
+    assert task.due_date == date(2026, 12, 11)
+    assert not task.requires_review
+
+
+def test_explicit_offset_can_anchor_a_quoted_deadline():
+    task = validate("renewed-relative-date", email={"body": (
+        "Lee, the original deadline still applies.\n[Quoted content]\n"
+        "Sent: Thu, 10 Dec 2026 23:30:00 -0800\n"
+        "Send the sample counts tomorrow.\n[End quoted content]"
+    )}, evidence={"task": "Send the sample counts", "deadline": "tomorrow"})
+    assert task.due_date == date(2026, 12, 11)
+    assert not task.requires_review
+
+
+def test_conflicting_explicit_mailbox_owner_is_flagged_without_reassigning():
+    task = validate("two-owners", fields={"owner": "lee@example.invalid"},
+                    evidence={"owner": "Alex"})
+    assert task.owner == "lee@example.invalid"
+    assert task.requires_review
+
+
+def test_clears_model_date_for_a_vague_deadline():
+    task = validate("midnight-conversion", email={
+        "body": "Lee, export the practice chart soon.",
+    }, fields={"due_date": "2026-12-13"}, evidence={
+        "task": "export the practice chart", "deadline": "soon",
+    })
+    assert task.due_date is None
+    assert task.requires_review
+
+
+def test_date_only_exclusion_applies_to_spanish_date_wording():
+    task = validate("non-english")
+    assert task.due_date == date(2026, 12, 15)
+    assert not task.requires_review
+
+
+def test_a_long_action_excerpt_cannot_inherit_the_next_requests_urgency():
+    body = "Lee, export the practice chart. Alex, urgently post the inventory report."
+    task = validate("midnight-conversion", email={"body": body}, evidence={
+        "task": body, "deadline": None,
+    })
+    assert task.priority == "normal"
+    assert task.evidence.priority is None
+
+
 def test_pilot_report_reproduces_from_archived_synthetic_predictions():
     def read(name):
         return json.loads((_DATA / name).read_text(encoding="utf-8"))

@@ -99,6 +99,8 @@ def test_active_tasks_survive_html_thread_and_round_trip_as_typed_results(extrac
 
     result = extract_fixture(html, expected, requests)
 
+    expected["tasks"][0]["priority"] = "high"
+    expected["tasks"][0]["evidence"]["priority"] = "tomorrow"
     assert result.model_dump(mode="json") == expected
     assert result.tasks[0].due_date == date(2026, 12, 13)
     assert result.tasks[1].owner is None and result.tasks[1].requires_review

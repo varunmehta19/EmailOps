@@ -146,7 +146,6 @@ def test_context_matching_accepts_articles_and_shorter_grounded_evidence():
 
 
 @pytest.mark.parametrize("different", [
-    "Submit the presentation",
     "Do not prepare and submit the presentation",
     "Prepare and submit the agenda",
 ])
@@ -160,6 +159,59 @@ def test_shared_evidence_cannot_erase_changes_in_action_scope(different):
     assert improved["task_detection"]["false_negatives"] == 1
     assert improved["task_detection"]["false_positives"] == 1
     assert improved["per_case"]["case"]["manual_assessment"]
+
+
+def test_detects_partial_action_without_awarding_complete_scope():
+    quote = "Please prepare and submit the presentation."
+    ref = result(task("Prepare and submit the presentation", quote))
+    prediction = result(task("Submit the presentation", quote))
+    score = compare(ref, prediction, body=quote)
+    assert score["task_detection"]["true_positives"] == 1
+    assert score["complete_action_scope"] == {"correct": 0, "total": 1, "accuracy": 0.0}
+    assert score["exact_cases"] == 0
+
+
+def test_grounded_event_context_can_preserve_complete_scope():
+    quote = "Prepare a synthetic demo for the practice meeting."
+    ref = result(task("Prepare a synthetic demo", quote))
+    prediction = result(task("Prepare a synthetic demo for the practice meeting", quote))
+    strict = evaluate({"case": ref}, {"case": prediction})
+    conservative = evaluate(
+        {"case": ref}, {"case": prediction}, contexts={"case": {"body": quote}}, conservative=True,
+    )
+    assert strict["exact_cases"] == 1
+    assert conservative["exact_cases"] == 0
+    assert compare(ref, prediction, body=quote)["exact_cases"] == 1
+    shorter = result(task("Prepare a synthetic demo for the practice meeting", "Prepare a synthetic demo"))
+    assert compare(ref, shorter, body=quote)["exact_cases"] == 1
+
+
+def test_grounded_deadline_can_be_additional_title_context():
+    quote = "Please submit the intake form today."
+    ref = result(task("Submit the intake form", quote)).tasks[0]
+    ref.evidence.deadline = "today"
+    observed = task("Submit the intake form today", "submit the intake form today")
+    assert compare(result(ref), result(observed), body=quote)["exact_cases"] == 1
+
+
+def test_shared_quote_does_not_match_different_actions_with_the_same_object():
+    quote = "Review the document. Do not delete the document."
+    ref = result(task("Review the document", quote))
+    prediction = result(task("Delete the document", quote))
+    assert compare(ref, prediction, body=quote)["task_detection"]["true_positives"] == 0
+
+
+def test_grounded_reassignment_is_detected_but_flagged_for_scope_review():
+    quote = "Lee, take over the safety inspection from Alex."
+    ref = result(task("Inspect the safety equipment", quote))
+    prediction = result(task("Take over the safety inspection", quote))
+    assert compare(ref, prediction, body=quote)["task_detection"]["true_positives"] == 0
+    ref = result(task("Audit the equipment", "Lee, take over the equipment audit from Alex."))
+    prediction = result(task("Take over the equipment audit", ref.tasks[0].evidence.task))
+    report = compare(ref, prediction, body=ref.tasks[0].evidence.task + "\nAlex, audit the equipment.")
+    assert report["task_detection"]["true_positives"] == 1
+    assert report["exact_cases"] == 0
+    assert report["per_case"]["case"]["scope_differences"][0]["scope"] == "uncertain"
 
 
 @pytest.mark.parametrize(("owner", "predicted", "context", "correct"), [
