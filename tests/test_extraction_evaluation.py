@@ -129,3 +129,97 @@ def test_cli_rejects_invalid_predictions(tmp_path, monkeypatch, capsys, payload,
 
     assert error.value.code == 2
     assert message in capsys.readouterr().err
+
+
+def compare(expected, predicted, **context):
+    return evaluate({"case": expected}, {"case": predicted}, contexts={"case": context})
+
+
+def test_context_matching_accepts_articles_and_shorter_grounded_evidence():
+    ref = result(task("Prepare monthly sales report", "Please prepare the monthly sales report by Friday."))
+    prediction = result(task(" PREPARE the monthly sales report! ", "prepare the monthly sales report"))
+    strict = evaluate({"case": ref}, {"case": prediction})
+    improved = compare(ref, prediction, body="Please prepare the monthly sales report by Friday.")
+
+    assert strict["exact_cases"] == 0
+    assert improved["exact_cases"] == 1
+
+
+@pytest.mark.parametrize("different", [
+    "Submit the presentation",
+    "Do not prepare and submit the presentation",
+    "Prepare and submit the agenda",
+])
+def test_shared_evidence_cannot_erase_changes_in_action_scope(different):
+    quote = "Please prepare and submit the presentation."
+    ref = result(task("Prepare and submit the presentation", quote))
+    prediction = result(task(different, quote))
+    improved = compare(ref, prediction, body=quote)
+
+    assert improved["task_detection"]["true_positives"] == 0
+    assert improved["task_detection"]["false_negatives"] == 1
+    assert improved["task_detection"]["false_positives"] == 1
+    assert improved["per_case"]["case"]["manual_assessment"]
+
+
+@pytest.mark.parametrize(("owner", "predicted", "context", "correct"), [
+    ("David", "David Wilson", {"sender": {"name": "David Wilson", "email": "dw@example.invalid"}}, True),
+    ("Alex", "alex@example.invalid", {"to": ["alex@example.invalid"]}, True),
+    ("Alex", "Alex Morgan", {"body": "To: Alex Morgan <alex@example.invalid>"}, True),
+    ("David", "David Wilson", {"body": "David Wilson will send the notes."}, False),
+    ("David", "David Wilson", {
+        "sender": {"name": "David Wilson", "email": "dw@example.invalid"},
+        "cc": [{"name": "David Chen", "email": "dc@example.invalid"}],
+    }, False),
+    ("Alex", "Lee", {"to": ["alex@example.invalid", "lee@example.invalid"]}, False),
+])
+def test_owner_equivalence_requires_a_unique_source_identity(owner, predicted, context, correct):
+    ref = result(task("Send notes", "Send notes.", owner=owner))
+    prediction = result(task("Send notes", "Send notes.", owner=predicted))
+    score = compare(ref, prediction, **context)
+
+    assert score["matched_field_accuracy"]["owner"]["correct"] == int(correct)
+    assert bool(score["per_case"]["case"]["manual_assessment"]) is not correct
+
+
+def test_grounded_excerpts_keep_repeated_action_titles_paired_one_to_one():
+    first = task("Review report", "Alex, review the report by Friday.", owner="Alex")
+    second = task("Review report", "Priya, review the report by Monday.", owner="Priya")
+    shorter = task("Review the report", "review the report by Monday", owner="Priya")
+    report = compare(
+        result(first, second), result(shorter, first, first),
+        body=first.evidence.task + "\n" + second.evidence.task,
+    )
+
+    assert report["task_detection"]["true_positives"] == 2
+    assert report["task_detection"]["false_positives"] == 1
+    assert report["matched_field_accuracy"]["owner"]["correct"] == 2
+    assert report["per_case"]["case"]["manual_assessment"]
+
+
+def test_partially_overlapping_excerpts_can_ground_the_same_action():
+    ref = result(task("Review report", "Alex, review the report"))
+    prediction = result(task("Review the report", "review the report by Friday"))
+
+    assert compare(
+        ref, prediction, body="Alex, review the report by Friday."
+    )["exact_cases"] == 1
+
+
+def test_cli_compare_reports_original_and_context_scores(tmp_path, monkeypatch, capsys):
+    corpus = tmp_path / "corpus.json"
+    predictions = tmp_path / "predictions.json"
+    expected = result(task("Send notes", "Send notes.", owner="David"))
+    observed = result(task("Send the notes", "Send notes.", owner="David Wilson"))
+    corpus.write_text(json.dumps({"version": 1, "cases": [{
+        "id": "case",
+        "email_context": {"sender": {"name": "David Wilson", "email": "david@example.invalid"}},
+        "expected": expected.model_dump(mode="json"),
+    }]}), encoding="utf-8")
+    predictions.write_text(json.dumps({"case": observed.model_dump(mode="json")}), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["evaluate", str(predictions), "--corpus", str(corpus), "--compare"])
+
+    assert main() == 0
+    scores = json.loads(capsys.readouterr().out)
+    assert scores["strict"]["exact_cases"] == 0
+    assert scores["improved"]["exact_cases"] == 1

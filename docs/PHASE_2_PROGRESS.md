@@ -132,6 +132,12 @@ The 14-case synthetic holdout was labelled before live measurements. It includes
 - Replaying the implemented validator against saved Task 103 predictions raised exact cases from **39/50 to 42/50** and matched deadline accuracy from **39/42 to 42/42**. The original-prompt holdout replay rose from **6/14 to 8/14** exact with this narrower production logic. Task detection stayed unchanged across the saved runs. Review also increased for two unsupported evidence excerpts in the first tuned run, causing a net loss of one correct review flag for that run. The previous score files and evaluator were preserved.
 - The permanent suite passed **345 tests**, including the saved pilot score check, and Alembic found no schema drift. Raw and validated synthetic predictions, measurements, and the three comparison reports are in `data/synthetic_emails/task105_architecture_pilot.json`. Five selected cases establish feasibility. They leave whole-corpus accuracy and provider-token savings against a matched baseline unverified.
 
+## Task 105 offline evaluator follow-up
+
+- The evaluator's `--compare` option reports original strict metrics alongside conservative action normalization and source-supported owner aliases. Grounded evidence distinguishes repeated actions, and unresolved wording and identity differences are flagged for manual assessment. The existing evaluator entry point still defaults to strict scoring.
+- [The offline evaluation review](PHASE_2_EVALUATION_REVIEW.md) covers 24 saved runs or stages across 69 distinct cases, with per-category denominators and separate manual findings. All archived Task 104 and Task 105 pilot strict summaries reproduced. On Task 103, exact matches rose from **39/50 to 40/50** under the improved scorer. Manual assessment found **43/44** expected actions. No source case has enough metadata to confirm simple status, and Configuration C has only one potentially simple case.
+- **358 permanent tests passed**, including 13 new evaluator regressions and all six MySQL integration tests. All reevaluation was offline. Original datasets, labels, predictions, and historical metrics were preserved.
+
 ## Pending work
 
 - The broader Task 105 model comparison stays paused. Tasks 106–109 remain pending, including final integration checks, documentation, publication, and the Phase 2 handover.
