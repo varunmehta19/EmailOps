@@ -1,6 +1,8 @@
 """MySQL integration tests for email preprocessing."""
 
+import json
 from types import SimpleNamespace
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -12,9 +14,12 @@ import app.sync_service as sync_module
 
 from app.database import engine
 from app.email_service import EmailService
+from app.extraction_prompt import build_extraction_prompt
+from app.gemini_extractor import GeminiExtractor
 from app.models import Email, EmailStatus, User
 from app.preprocessing_service import PreprocessingService
 from app.sync_service import SyncService
+from app.synthetic_email_gate import SyntheticEmailGateError
 
 
 @pytest.fixture
@@ -323,6 +328,19 @@ def test_synchronization_checkpoint_preservation(
     )
 
     assert preprocessing_result["preprocessed_count"] == 1
+
+    email = get_email(database_context)
+    prompt = build_extraction_prompt(email, timezone_name="Asia/Kolkata")
+    context = json.loads(prompt.email_context)
+    assert context["body"] == email.body_clean == "Submit the report by Friday."
+    assert email.body_raw == "<p>Submit the report by Friday.</p>"
+    assert context["received_at_local"] == "2026-12-11T15:30:00+05:30"
+    assert context["classification_flags"] == email.classification_flags
+    transport = Mock()
+    extractor = GeminiExtractor(transport, model="synthetic-test")
+    with pytest.raises(SyntheticEmailGateError, match="fixture ID"):
+        extractor.extract(prompt.email_context)
+    transport.assert_not_called()
 
     with sessions() as session:
         database_user = session.get(User, user_id)

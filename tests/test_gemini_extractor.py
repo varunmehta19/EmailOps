@@ -191,7 +191,12 @@ def test_environment_controls_model_and_pacing_across_extractions(
 
 @pytest.mark.parametrize(
     "failure",
-    [api_error(503), api_error(429, "invalid"), httpx2.ReadTimeout("Synthetic timeout")],
+    [
+        api_error(503),
+        api_error(504),
+        api_error(429, "invalid"),
+        httpx2.ReadTimeout("Synthetic timeout"),
+    ],
 )
 def test_transient_failures_count_toward_pacing(approved_case, failure):
     call = Mock(side_effect=[failure, response()])

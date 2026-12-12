@@ -145,11 +145,97 @@ The 14-case synthetic holdout was labelled before live measurements. It includes
 - **399 permanent tests passed**, including all six MySQL integration tests. The offline replay covered 13 saved runs or configurations across 69 distinct emails. On the five-email Configuration C replay, manual exact emails improved from **2/5 to 4/5**. The remaining output omitted preparation from the revised presentation task. The archived labels are preserved, with 18 conflicts against the current rules documented separately in the Downloads review.
 - All ten prepared experiment digests matched the original review, and all ten reference outputs passed an unchanged local round trip. The experiment remains on hold pending explicit approval. No external AI requests or Git publication occurred.
 
+## Ten-email simple-email experiment and model decision
+
+- On December 12, 2026, Gemini 3.8 Flash returned usable structured outputs for all ten synthetic emails under Configuration C. It found all eight actionable tasks and correctly returned empty lists for both non-actionable emails. Manual exact-email accuracy was **9/10 before Python and 10/10 after Python**. Python changed the next-day task from Normal to High and supplied its deadline wording as priority evidence. These results apply to this ten-email dataset.
+- Gemini 3.5 Flash-Lite finished two emails, both manually correct. Repeated HTTP 503 errors exhausted the retry policy on the third email. The remaining eight cases will stay unrun. Gemini 3.8 Flash is an evaluated alternative. Gemini 3.5 Flash-Lite remains the default. Configuration C stays frozen and automatic model fallback is deferred.
+- The four evaluation cohorts comprise **79 distinct synthetic cases** across development iterations. There were 50 original cases, 14 holdout cases, five comparison cases, and ten simple cases. Their results remain separate by configuration, processing stage, and run.
+
+## Task 106 verification, approved
+
+Priority uses the reliable email-local receipt date. Previously a deadline from today through two days out raised priority to High and an overdue date did not. Now a reliably established overdue, same-day, or next-day date raises priority to High, even with explicit non-urgency. From two days out, Normal is the default. Explicit urgency remains High and explicit non-urgency remains Low when the deadline does not override it. Ambiguous dates, conflicting cues, historical anchors, timezones, and pending conditions keep their existing handling. Extraction uses no wall-clock priority adjustment. Revalidating the ten saved Gemini 3.8 Flash results locally reproduced **10/10 unchanged final outputs**, including the eight tasks and two empty lists.
+
+| Boundary | Verified behavior |
+| --- | --- |
+| Outlook retrieval, sync, persistence and preprocessing | The entry point runs Outlook Inbox delta sync and then MySQL-backed preprocessing. A mocked Graph transport verified authenticated GET, continuation, the final delta link, and off-host rejection. MySQL tests exercised the sync checkpoint, raw storage, cleaned storage, classification flags, idempotence, invalidation, and failure recovery. |
+| Persisted email to prepared context | The MySQL integration test builds context from a persisted and preprocessed email, verifies the clean body, classification and local timestamp, and confirms the synthetic gate rejects the resulting raw context before the Gemini transport is called. |
+| Approved synthetic extraction | The synthetic fixture loader, request construction, structured JSON parse, Pydantic validation, and local deadline, priority and evidence validation are connected in the extractor. The mocked SDK tests exercise that route and distinguish a valid empty task list from schema or provider failure. |
+| Evaluation | The offline evaluator reads saved results. Missing predictions remain missing. A failed result cannot earn credit for returning an explicit empty list. |
+
+The Outlook entry point ends at preprocessing. Gemini extraction remains a separate synthetic-only workflow. The prepared Outlook context does not flow into Gemini, and extraction does not write application tasks to MySQL. Integration with task management, scheduling, dashboards and calendar operations remains Phase 3 work.
+
+- **Security and privacy.** Confirmed the Gemini key is configured through the environment and the default model is Flash-Lite without displaying credential values. Windows DPAPI encrypted and decrypted a synthetic marker through the same persistence class configured for the Microsoft token cache. The actual cache was left untouched. The gate's tests verify registered SHA-256 digests, reject unapproved and changed contexts and reject raw email and label inputs before transport. Mocked wire assertions verify separate system and user content, the structured schema, disabled automatic function calling, and the absence of tools and reference answers. The pipeline exposes no mechanism that opens email links or executes email instructions. Mock tests verify these controls, with no live model adversarial trial in Task 106.
+- **Logging and Git protection.** Gemini logs use case and run IDs, outcomes, status codes, retry information and token counts. Tests verified that raw email and provider details stay out of logs and surfaced Gemini errors. Git ignore rules cover local environment files and Microsoft token caches. The tracked-path and credential-signature checks found no environment secrets, tracked token caches or matches for the checked key signatures.
+- **Reliability.** Mocked tests verified seven-second default pacing, 30-second request configuration, bounded transient retries, HTTP 429/503/504, transport timeout, Retry-After handling, permanent provider failures, incomplete or invalid output, schema evidence invariants and empty results. A new 504 test exercises recovery under the existing pacing policy.
+- **Database.** The six MySQL integration tests passed. Alembic database revision and repository head both matched `b8f63a2d901e`. Alembic reported no new upgrade operations. Phase 1 sync and preprocessing storage remain compatible with the existing models.
+
+### Verification commands and results
+
+Run in Windows CMD with the existing Python 3.15.2 virtual environment.
+
+```cmd
+.venv\Scripts\python.exe -B -m pytest --collect-only -q -p no:cacheprovider
+.venv\Scripts\python.exe -B -m pytest -q -rA -p no:cacheprovider --basetemp=C:\Users\VARUN~1.MEH\AppData\Local\Temp\emailops-task106-regression
+.venv\Scripts\python.exe -B -m alembic current
+.venv\Scripts\python.exe -B -m alembic heads
+.venv\Scripts\python.exe -B -m alembic check
+.venv\Scripts\python.exe -B -m pip check
+.venv\Scripts\python.exe -B C:\Users\VARUN~1.MEH\AppData\Local\Temp\emailops-task106-local-security.py
+git diff --check
+```
+
+Collection found **408 tests**. All **408 passed**, including all six MySQL tests. There were **zero failures, skips, or deselections**, and pytest emitted no warnings. Alembic current and heads agreed, the drift check passed, pip reported no broken requirements, the synthetic encryption and Graph probes passed, and the diff check passed. Git reported its Windows line-ending conversion notices.
+
+Task 106 is complete and approved, including the priority refinement and the integration, security, and regression verification. Its changes are part of the consolidated Task 108 checkpoint.
+
+## Task 107 documentation, approved
+
+- Added the [repository README](../README.md) as the implementation reference for the integrated Outlook preprocessing workflow, the separate synthetic extraction workflow, and offline evaluation. It records the tested Configuration C and the repository extractor's actual default prompt separately.
+- Documented the approved priority policy, preserved the Task 106 verification record, and summarized the historical and latest evaluation results without combining their metrics. The 100% figure applies to ten simple synthetic emails processed by Gemini 3.8 Flash and then locally validated.
+- Cross-checked configuration names, entry points, and test and migration commands against source. This documentation task used local checks only and did not run the historical evaluation or make provider calls.
+- Task 107 is complete and approved. The README and progress updates are part of the consolidated Task 108 checkpoint.
+
+## Task 108 final Git checkpoint
+
+The consolidated checkpoint includes the approved Task 106 priority and regression changes, the approved Task 107 documentation, and the deferred cleanup decision below. The README distinguishes Configuration C from the repository extractor's default prompt. Flash-Lite remains the default, Gemini 3.8 Flash remains an evaluated alternative, and the published documentation keeps the latest ten-email results separate from the historical cohorts.
+
+- **Regression verification.** Windows CMD and the existing `.venv` collected and passed **408 tests**, including all six MySQL integration tests. There were zero failures, skips, deselections, or pytest warnings. Dependency validation passed.
+- **Database verification.** The current MySQL revision and the Alembic head both matched `b8f63a2d901e` with no schema drift. Read-only row counts and content checksums for all five application tables matched before and after testing. The MySQL tests used rollback-isolated synthetic records.
+- **Repository verification.** Reviewed the six approved files, checked documentation links and anchors, and verified the Task 106 source and tests and `AGENTS.md` against their prior working copies. Git ignore rules still cover local environment secrets and authentication caches. The tracked-path and credential-signature checks found no matches. All provider checks used mocks. No additional live Gemini or Outlook calls or benchmark runs were performed.
+
+### Task 108 verification commands
+
+```cmd
+.venv\Scripts\python.exe -B -m pytest --collect-only -q -p no:cacheprovider > %TEMP%\emailops-task108-collection.log
+.venv\Scripts\python.exe -B C:\Users\VARUN~1.MEH\AppData\Local\Temp\emailops-task108-db-snapshot.py before
+.venv\Scripts\python.exe -B -m pytest -q -rA -p no:cacheprovider --basetemp=C:\Users\VARUN~1.MEH\AppData\Local\Temp\emailops-task108-regression > C:\Users\VARUN~1.MEH\AppData\Local\Temp\emailops-task108-regression.log
+.venv\Scripts\python.exe -B C:\Users\VARUN~1.MEH\AppData\Local\Temp\emailops-task108-db-snapshot.py after
+.venv\Scripts\python.exe -B -m alembic current
+.venv\Scripts\python.exe -B -m alembic heads
+.venv\Scripts\python.exe -B -m alembic check
+.venv\Scripts\python.exe -B -m pip check
+git diff --check
+git diff --cached --check
+git ls-remote --exit-code origin refs/heads/main
+```
+
 ## Pending work
 
-- After the authorized ten-email comparison, resume offline review of the 18 historical reference-label conflicts, remaining complex-email deadline regressions, and unresolved findings in the local accuracy review. Preserve the original labels and report policy differences separately.
-- The broader Task 105 model comparison stays paused. Tasks 106–109 remain pending, including final integration checks, documentation, publication, and the Phase 2 handover.
+- Keep the historical offline review on hold, including the 18 recorded reference-label conflicts, remaining complex-email deadline regressions, and other unresolved local accuracy findings. Preserve historical labels and scores. No additional live testing or benchmark reruns are planned.
+- Task 109 handover remains pending. Phase 2 is awaiting handover and Phase 3 has not started.
 
 ## Mandatory approval before Phase 3
 
-After Task 109, stop before starting Phase 3 and obtain the user's explicit approval to remove `AGENTS.md` locally and from GitHub, including from Git history. Obtain that approval before deleting the file or rewriting history.
+After Task 109, stop for the user's review before starting Phase 3. The final-project cleanup decision below supersedes the previous pre-Phase-3 cleanup reminder. Keep `AGENTS.md` and other legitimate development instructions during the remaining phases.
+
+## Mandatory final-project cleanup and verification
+
+Defer full repository and local project folder cleanup until the entire EmailOps project is otherwise complete. Carry this requirement into every subsequent phase handover and revisit it before declaring the project complete. Keep existing legitimate files, folders, instructions, documentation, synthetic datasets, evaluation records, and permanent tests in place until that review.
+
+1. Inventory all local project files and folders, Git-tracked files, GitHub repository contents, previously committed files, and Git history.
+2. Classify files needed for execution, testing, documentation, and development. Identify unnecessary, redundant, and temporary files. Review `AGENTS.md` and other AI-specific development instructions, and identify documentation that can be consolidated.
+3. Decide which files belong locally, on GitHub, in both places, or in neither. Obtain explicit user approval before archiving or removing files or rewriting history. Review whether history cleanup is necessary.
+4. Verify that credentials, authentication tokens, real email content, and other sensitive data are absent from material exposed through Git or GitHub. Existing secret protections continue to apply when retaining local files.
+5. After any approved cleanup, run the complete regression suite, verify the final local and GitHub repositories are synchronized, and review the project structure for clarity and completeness.
+
+Task 108 does not perform the cleanup or change `AGENTS.md`.

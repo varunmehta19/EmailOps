@@ -60,6 +60,8 @@ def test_removes_a_guessed_date_when_the_source_has_no_anchor(case_id):
 def test_ambiguous_numeric_source_does_not_gain_a_date():
     task = validate("ambiguous-date")
     assert task.due_date is None
+    assert task.priority == "normal"
+    assert task.evidence.priority is None
     assert task.requires_review is True
 
 
@@ -137,7 +139,7 @@ def test_uses_exact_metadata_spelling_for_same_address():
 @pytest.mark.parametrize(("wording", "excerpt", "expected", "priority"), [
     ("today", "today", date(2026, 12, 12), "high"),
     ("by tomorrow", "tomorrow", date(2026, 12, 13), "high"),
-    ("in 2 days", "in 2 days", date(2026, 12, 14), "high"),
+    ("in 2 days", "in 2 days", date(2026, 12, 14), "normal"),
     ("in three days", "in three days", date(2026, 12, 15), "normal"),
     ("by Tuesday", "by Tuesday", date(2026, 12, 15), "normal"),
     ("by December 18", "December 18", date(2026, 12, 18), "normal"),
@@ -147,7 +149,7 @@ def test_uses_exact_metadata_spelling_for_same_address():
     ("before 18 December", "18 December", date(2026, 12, 17), "normal"),
     ("on or before 18 December", "18 December", date(2026, 12, 18), "normal"),
     ("before 1 January 2027", "before 1 January 2027", date(2026, 12, 31), "normal"),
-    ("by 11 December 2026", "11 December 2026", date(2026, 12, 11), "normal"),
+    ("by 11 December 2026", "11 December 2026", date(2026, 12, 11), "high"),
 ])
 def test_resolves_grounded_deadlines_in_current_multiline_body(wording, excerpt, expected, priority):
     task = validate("midnight-conversion", email={
@@ -194,6 +196,7 @@ def test_unrelated_date_and_priority_do_not_leak_between_tasks_in_one_sentence()
 
 
 @pytest.mark.parametrize(("body", "expected", "cue"), [
+    ("Lee, export the practice chart.", "normal", None),
     ("Lee, export the practice chart. There is no rush.", "low", "no rush"),
     ("Lee, export the practice chart whenever you have time.", "low", "whenever you have time"),
     ("Lee, urgently export the practice chart.", "high", "urgently"),
@@ -211,6 +214,51 @@ def test_near_deadline_takes_precedence_over_no_rush():
     }, evidence={"task": "export the practice chart", "deadline": "by tomorrow"})
     assert task.due_date == date(2026, 12, 13)
     assert (task.priority, task.evidence.priority) == ("high", "by tomorrow")
+
+
+@pytest.mark.parametrize(("wording", "priority", "cue"), [
+    ("by 1 December 2026", "high", "by 1 December 2026"),
+    ("today", "high", "today"),
+    ("in 2 days", "low", "no rush"),
+], ids=["overdue", "same-day", "two-days"])
+def test_deadline_precedence_over_explicit_non_urgency(wording, priority, cue):
+    task = validate("midnight-conversion", email={
+        "body": f"Lee, export the practice chart {wording}. There is no rush.",
+    }, evidence={"task": "export the practice chart", "deadline": wording})
+    assert (task.priority, task.evidence.priority) == (priority, cue)
+    assert not task.requires_review
+
+
+def test_explicit_urgency_remains_high_with_a_distant_deadline():
+    task = validate("midnight-conversion", email={
+        "body": "Lee, urgently export the practice chart by 20 December 2026.",
+    }, evidence={"task": "export the practice chart", "deadline": "by 20 December 2026"})
+    assert task.due_date == date(2026, 12, 20)
+    assert (task.priority, task.evidence.priority) == ("high", "urgently")
+    assert not task.requires_review
+
+
+def test_conflicting_priority_evidence_without_an_overriding_deadline_requires_review():
+    task = validate("midnight-conversion", email={
+        "body": "Lee, urgently export the practice chart. There is no rush.",
+    }, evidence={"task": "export the practice chart", "deadline": None})
+    assert (task.priority, task.evidence.priority) == ("normal", None)
+    assert task.requires_review
+
+
+@pytest.mark.parametrize(("timezone_name", "received_local", "priority"), [
+    ("Asia/Kolkata", "2026-12-12T01:30:00+05:30", "high"),
+    ("UTC", "2026-12-11T20:00:00+00:00", "normal"),
+], ids=["next-day-in-kolkata", "two-days-in-utc"])
+def test_priority_uses_email_local_calendar_day_at_same_utc_instant(timezone_name, received_local, priority):
+    task = validate("midnight-conversion", email={
+        "body": "Lee, export the practice chart by 13 December 2026.",
+        "timezone": timezone_name,
+        "received_at_local": received_local,
+    }, evidence={"task": "export the practice chart", "deadline": "by 13 December 2026"})
+    assert task.due_date == date(2026, 12, 13)
+    assert task.priority == priority
+    assert not task.requires_review
 
 
 def test_undated_outlook_quote_cannot_borrow_the_current_timestamp():

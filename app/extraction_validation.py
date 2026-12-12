@@ -190,7 +190,7 @@ def _priority_for_task(
     low = _LOW.search(source)
     high = next((cue for cue in _HIGH.finditer(source)
                  if not re.search(r"\b(?:not|no|never)\s+(?:particularly\s+|very\s+)?$", source[:cue.start()], re.I)), None)
-    if day and local and deadline and 0 <= (day - local).days <= 2:
+    if day and local and deadline and (day - local).days <= 1:
         return "high", deadline, False
     if high and low:
         return "normal", None, True
