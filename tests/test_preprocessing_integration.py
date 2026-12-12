@@ -316,6 +316,11 @@ def test_synchronization_checkpoint_preservation(
     service.graph_client = SimpleNamespace(
         get_user_profile=lambda: {},
         get_incremental_delta=get_incremental_delta,
+        get_folder_metadata=lambda folder: {"id": folder},
+        get_message_metadata_batch=lambda ids: {
+            key: (200, {"id": key, "parentFolderId": "inbox"}) for key in ids
+        },
+        get_inbox_message=lambda key: {**make_message(key), "parentFolderId": "inbox"},
     )
 
     sync_result = service.sync_inbox()

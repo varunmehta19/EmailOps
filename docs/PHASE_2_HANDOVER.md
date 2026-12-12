@@ -1,10 +1,14 @@
 # EmailOps Phase 2 handover
 
-**Phase 2 is complete. Tasks 85–109 are closed.** Development is paused after Task 109. Wait for the user's explicit instructions before any further EmailOps work.
+**Phase 2 is complete, approved and locked. Task 110 is complete.** Development is paused until the user explicitly authorizes further work.
+
+**Outlook integration.** Task 110 added a configuration-controlled real-email path using the existing database and extractor. Normal execution follows all Graph delta pages and processes eligible pending and retryable email for the connected mailbox. Provider pacing and bounded retries remain in force. The synthetic workflow remains available for approved fixtures. See the [final verification](PHASE_2_PROGRESS.md#task-110-closure-and-phase-2-lock) and [current commands](../README.md#sync-preprocessing-and-extraction).
+
+**Task 110 follow-up.** Real-email ownership now follows explicit assignment, personal commitment, direct address and sole verified To recipient. Sync reconciles stored message IDs through metadata-only Graph checks and transactionally purges confirmed deleted mail with its dependent records. An active folder move preserves the local record. Every Gemini attempt checks Outlook again after pacing. Offline replay resolved three of three missing owners and the complete regression suite passed 482 tests. The coordinated live round verified three greeting or direct-address results, cleanup of seven confirmed deleted messages and ten dependent logs, and zero Gemini requests on the uncapped repeat. The remaining live scenarios, legacy delta tokens, concurrent Outlook actions and prior Gemini transmissions are covered in the [implementation and verification record](PHASE_2_PROGRESS.md#ownership-and-outlook-deletion-follow-up).
 
 - **Repository and branch** `varunmehta19/EmailOps`, `main`.
-- **Approved implementation checkpoint** `a3288fec8f63204510d9510b45f644631ceda552`, published in Task 108.
-- **Closure checkpoint** the Task 109 documentation-only commit titled `Complete Phase 2 handover and closure documentation`. Use `git log -1 --format=fuller -- docs/PHASE_2_HANDOVER.md` to locate its full SHA. The implementation checkpoint remains the reference for code and regression verification.
+- **Historical implementation checkpoint** `a3288fec8f63204510d9510b45f644631ceda552`, published in Task 108.
+- **Final closure checkpoint** the Task 110 commit titled `Complete Task 110 and lock Phase 2`. Task 109 remains the historical documentation-only closure.
 - **Read first when resuming** this handover, the [implementation and Windows CMD guide](../README.md), and the [Phase 2 progress and verification record](PHASE_2_PROGRESS.md). The two mandatory final-project reviews at the end of this handover must accompany every subsequent handover.
 
 ## Scope and completed work
@@ -26,14 +30,15 @@ This phase built local email preprocessing and an evidence-backed extraction pro
 | 107 | Final implementation documentation in the README and Phase 2 progress record. |
 | 108 | Final implementation checkpoint with the approved Task 106 and 107 changes, full regression verification, and successful push to GitHub. |
 | 109 | This handover, formal Phase 2 closure, and the two mandatory final-project reminders. |
+| 110 | Opt-in real Outlook extraction, owner resolution, verified deletion, final verification and the formal Phase 2 lock. |
 
 ## Architecture and source map
 
 | Workflow | Entry points and responsibilities | Integration boundary |
 | --- | --- | --- |
 | Outlook Inbox to local email storage | [CLI](../main.py), [Microsoft authentication](../app/auth.py), [Graph client](../app/graph_client.py), [sync service](../app/sync_service.py), and [email service](../app/email_service.py) handle authenticated retrieval, delta checkpoints and MySQL persistence. | Integrated. Raw Graph bodies and cleaned bodies are stored separately. Updated source fields invalidate stale preprocessing. |
-| Local email preprocessing and context | [Cleaner](../app/cleaner.py), [filter](../app/email_filter.py), [preprocessing service](../app/preprocessing_service.py), and [context builder](../app/extraction_prompt.py). | Sync calls preprocessing. The context builder can prepare a persisted email locally. The Outlook entry point stops before Gemini. |
-| Approved fixture to typed result | [Safety gate](../app/synthetic_email_gate.py), [Gemini extractor](../app/gemini_extractor.py), [Pydantic schemas](../app/extraction_schemas.py), [date resolution](../app/extraction_deadlines.py), and [local validation](../app/extraction_validation.py). | Separately implemented and verified. A supplied transport receives an approved synthetic fixture, then the extractor parses and validates the result and applies Python checks. No live extraction CLI or task persistence integration is wired into the repository. |
+| Local email preprocessing and context | [Cleaner](../app/cleaner.py), [filter](../app/email_filter.py), [preprocessing service](../app/preprocessing_service.py), and [context builder](../app/extraction_prompt.py). | Sync calls preprocessing. The context builder prepares a persisted email locally. |
+| Typed extraction | [Synthetic gate](../app/synthetic_email_gate.py), [real-email gate](../app/real_email_gate.py), [real-email service](../app/real_email_service.py), [Gemini extractor](../app/gemini_extractor.py), and [local validation](../app/extraction_validation.py). | The synthetic and real-email paths use separate gates. The enabled Outlook CLI records outcomes and prints validated tasks. Task persistence is deferred. |
 | Saved predictions to evaluation | [Offline evaluator](../app/extraction_evaluation.py), [synthetic corpora and archived predictions](../data/synthetic_emails), and [historical scoring review](PHASE_2_EVALUATION_REVIEW.md). | The offline CLI reads saved predictions and local reference labels. Reports distinguish missing predictions from explicit empty results. |
 | Database | [Connection and SQLAlchemy models](../app/database.py), [model definitions](../app/models), and [Alembic migrations](../migrations/versions). | The five application tables are `users`, `emails`, `tasks`, `reminders`, and `processing_logs`. The task and reminder tables do not imply a connected task-management workflow. |
 
@@ -112,6 +117,8 @@ The evaluator keeps historical strict, conservative and improved methods reprodu
 
 Task 108 collected and passed **408 permanent tests**, including **all six MySQL integration tests**, with zero failures, skips, deselections or pytest warnings. MySQL's current revision and Alembic's head matched **`b8f63a2d901e`** and the drift check found no new upgrade operations. Row counts and content checksums stayed unchanged across all five application tables. Local and mocked checks covered Graph boundaries, DPAPI-backed storage with synthetic data, synthetic gate rejection and approved hashes, request construction, logging, retries, output validation and existing Git secret protection. The implementation checkpoint was pushed successfully. Final verification used zero live Gemini or Outlook requests. Task 109 records those results without rerunning the suite or benchmark.
 
+Task 110 closure collected and passed **482 tests**, including the six original MySQL integration tests, with zero failures, skips, deselections or pytest warnings. The database remained at `b8f63a2d901e` with no drift. The seven deleted emails and ten dependent logs stayed absent, while the active rows, successful outcomes, user and checkpoint were preserved. The final closure run made no live Outlook or Gemini calls. [Closure verification](PHASE_2_PROGRESS.md#task-110-closure-and-phase-2-lock)
+
 Use Windows CMD and the existing virtual environment. The README documents the `.env.example` settings and the separate authorized Outlook sync command. These local command examples run from the repository root. Replace the sample numeric user ID with an existing local database user's ID.
 
 ```cmd
@@ -133,7 +140,8 @@ These are supported workflows for future authorized use. The full regression sui
 
 - Complex, threaded, multi-recipient and multi-action messages still need careful review. Historical reference-label conflicts, complex-email deadline regressions and remaining matching discrepancies are unresolved. The extensive historical offline review stays on hold.
 - Provider outages can interrupt extraction. The eight remaining Flash-Lite simple cases, more Gemini experiments, and benchmark reruns are not currently planned. Automatic model fallback is deferred.
-- Real Outlook content remains blocked at the Gemini boundary. Outlook sync and preprocessing are integrated, and Gemini extraction remains synthetic-only. Task management, dashboard, scheduling, calendar, task persistence integration and dynamic priority updates are deferred.
+- Explicit assignment overriding a greeting, personal commitment, sole To fallback, deletion before first storage, and task and reminder cleanup have automated coverage. Live verification covered greeting and direct address, previously processed email and log removal, and duplicate prevention across uncapped reruns. No further live runs were required for the approved closure.
+- Task management, dashboard, scheduling, calendar, task persistence and dynamic priority updates are deferred.
 
 ## Mandatory final-project reminders
 

@@ -4,9 +4,11 @@ import json
 import re
 from dataclasses import dataclass
 from datetime import date
+from email.utils import parseaddr
 from unicodedata import normalize
 
 from app.extraction_deadlines import local_received_date, quoted_date, resolve_deadline
+from app.extraction_ownership import Ownership, ownership_explains_review, resolve_owner, scope_owner_clause
 from app.extraction_schemas import ExtractedTask, Priority, TaskExtractionResult
 
 
@@ -44,6 +46,8 @@ _LOW = re.compile(r"\b(?:low priority|no rush|not urgent|not a priority|no urgen
 _HIGH = re.compile(r"\b(?:high priority|urgent(?:ly)?|asap|as soon as possible|immediately|right away|eod|blocking)\b", re.I)
 _STANDALONE_CUE = re.compile(r"^(?:this is |it is |there is |priority:\s*)?(?:high priority|urgent|low priority|no rush|not urgent)(?:[.!?]|\s+(?:as|because)\b|$)", re.I)
 _CONDITIONAL = re.compile(r"^\s*if\b|\bunless\b|\bif .+\b(?:fail(?:s|ed)?|is not|does not)\b", re.I)
+_RENEWS_ORIGINAL = re.compile(r"\b(?:still (?:outstanding|open)|the original assignments? still (?:apply|applies)|"
+                              r"please proceed with (?:the )?(?:original )?(?:requests?|assignments?) below)\b", re.I)
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +55,7 @@ class _Message:
     text: str
     anchor: date | None
     current: bool
+    author: tuple[str, str] | None = None
 
 
 def _messages(subject: str, body: str, local: date | None) -> list[_Message]:
@@ -58,18 +63,17 @@ def _messages(subject: str, body: str, local: date | None) -> list[_Message]:
     lines = body.splitlines()
     current = True
     anchor = local
+    author = None
     chunk: list[str] = []
 
     def flush():
         if chunk:
-            messages.append(_Message("\n".join(chunk), anchor, current))
+            messages.append(_Message("\n".join(chunk), anchor, current, author))
             chunk.clear()
 
     # Keep an unmarked forward from borrowing the receiving message's date.
     if re.match(r"^\s*(?:fw|fwd):", subject, re.I) and _QUOTE_START not in body and not _THREAD_HEADER.search(body):
         current, anchor = False, None
-    thread_header = _THREAD_HEADER.search(body)
-    thread_lines = body[:thread_header.start()].count("\n") if thread_header else -1
     depth = 0
     for index, line in enumerate(lines):
         marker = line.strip()
@@ -77,9 +81,17 @@ def _messages(subject: str, body: str, local: date | None) -> list[_Message]:
             flush()
             depth += 1 if marker == _QUOTE_START else -1
             current, anchor = depth == 0, local if depth == 0 else None
-        elif index == thread_lines or _OTHER_QUOTE.match(line):
+            author = None
+        elif _THREAD_HEADER.match("\n".join(lines[index:index + 3])):
             flush()
             current, anchor = False, None
+            name, address = parseaddr(line.partition(":")[2])
+            owner = name or address
+            author = (owner, line) if "@" in address and owner and len(owner) <= 255 else None
+            chunk.append(line)
+        elif _OTHER_QUOTE.match(line):
+            flush()
+            current, anchor, author = False, None, None
             chunk.append(line)
         elif not current and marker.casefold().startswith("sent:"):
             flush()
@@ -262,7 +274,7 @@ def _owner_conflict(
 
 
 def validate_extraction(
-    result: TaskExtractionResult, email_context: str
+    result: TaskExtractionResult, email_context: str, *, recipient_names: dict[str, str] | None = None,
 ) -> TaskExtractionResult:
     """Keep task discovery intact and flag evidence the email cannot support."""
     email = json.loads(email_context)
@@ -283,11 +295,12 @@ def validate_extraction(
             quote is not None and not any(quote in text for text in source)
             for quote in (grounded_action, evidence.deadline)
         )
-        if evidence.owner is not None:
+        if recipient_names is None and evidence.owner is not None:
             unsupported |= (
                 evidence.owner not in metadata and not any(evidence.owner in text for text in source)
             )
         other_quotes = [other.evidence.task for other in result.tasks if other is not task]
+        owner_clause = scope_owner_clause(clause, grounded_action, other_quotes)
         if any(quote in clause for quote in other_quotes):
             own = grounded_action
             clause = "" if any(quote in own or own in quote for quote in other_quotes) else own
@@ -304,17 +317,37 @@ def validate_extraction(
         if (priority == task.priority and cue and evidence.priority and cue in evidence.priority
                 and (evidence.priority in clause or evidence.priority in following)):
             cue = evidence.priority
-        owner = _normalize_owner(task.owner, evidence.owner, identity, recipients)
+        owner_quote = evidence.owner
+        owner = _normalize_owner(task.owner, owner_quote, identity, recipients)
+        owner_review = _owner_conflict(owner, owner_quote, identity, recipients) or owner is None
+        model_review = task.requires_review
+        if recipient_names is not None:
+            ownership = Ownership()
+            if (message is not None and owner_clause and not _CANCELLED.search(owner_clause)
+                    and (message.current or any(
+                        part.current and _RENEWS_ORIGINAL.search(part.text) for part in messages[1:]
+                    ))):
+                ownership = resolve_owner(
+                    email, recipient_names, clause=owner_clause, message=message.text, current=message.current,
+                    author=message.author, proposed_owner=task.owner, proposed_evidence=owner_quote,
+                )
+            owner, owner_quote = ownership.name, ownership.evidence
+            owner_review = owner is None
+            if (task.owner is None and ownership.straightforward and len(result.tasks) == 1
+                    and (evidence.owner is None or evidence.owner == ownership.evidence)
+                    and all(part.current for part in messages)
+                    and "has_attachments" not in (email.get("classification_flags") or [])
+                    and ownership_explains_review(owner_clause, subject, body, deadline_grounded=established)):
+                model_review = False
         tasks.append(task.model_copy(update={
             "owner": owner,
             "due_date": due_date,
             "priority": priority,
-            "evidence": evidence.model_copy(update={"task": grounded_action, "priority": cue}),
+            "evidence": evidence.model_copy(update={"task": grounded_action, "owner": owner_quote, "priority": cue}),
             "requires_review": (
-                task.requires_review or unsupported or date_review or priority_review
+                model_review or unsupported or date_review or priority_review
                 or (task.priority != "normal" and cue is None)
-                or _owner_conflict(owner, evidence.owner, identity, recipients)
-                or owner is None or bool(_CONDITIONAL.search(clause) or _CANCELLED.search(clause))
+                or owner_review or bool(_CONDITIONAL.search(clause) or _CANCELLED.search(clause))
             ),
         }))
     return TaskExtractionResult(tasks=tasks)

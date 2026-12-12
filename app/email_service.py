@@ -3,11 +3,11 @@
 import json
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.dialects.mysql import insert
 from sqlalchemy.orm import Session
 
-from app.models import Email, EmailStatus
+from app.models import Email, EmailStatus, ProcessingLog, Reminder, Task
 
 
 FILTER_HEADER_NAMES = frozenset({
@@ -23,7 +23,11 @@ FILTER_HEADER_NAMES = frozenset({
 
 PREPROCESSING_SOURCE_FIELDS = frozenset({
     "subject",
+    "sender_name",
     "sender_email",
+    "to_emails",
+    "cc_emails",
+    "received_at",
     "body_raw",
     "body_content_type",
     "filter_headers",
@@ -34,6 +38,16 @@ PREPROCESSING_SOURCE_FIELDS = frozenset({
 
 class EmailService:
     """Normalize and persist Outlook email messages."""
+
+    @staticmethod
+    def delete_locked_email(session: Session, email: Email) -> None:
+        """Purge email-owned records in FK order in the caller's transaction."""
+        task_scope = (Task.user_id == email.user_id, Task.email_id == email.id)
+        task_ids = select(Task.id).where(*task_scope)
+        session.execute(delete(Reminder).where(Reminder.task_id.in_(task_ids)))
+        session.execute(delete(Task).where(*task_scope))
+        session.execute(delete(ProcessingLog).where(ProcessingLog.email_id == email.id))
+        session.execute(delete(Email).where(Email.id == email.id, Email.user_id == email.user_id))
 
     @staticmethod
     def normalize_recipients(
@@ -203,8 +217,8 @@ class EmailService:
         session: Session,
         user_id: int,
         message: dict,
-    ) -> None:
-        """Persist an email and invalidate stale preprocessing results."""
+    ) -> tuple[int, bool, bool]:
+        """Return record ID, insertion status and whether extraction input changed."""
 
         values = EmailService.normalize_email(
             user_id,
@@ -236,19 +250,17 @@ class EmailService:
             and value is not None
         }
 
-        if (
-            existing_email is not None
-            and EmailService.preprocessing_source_changed(
-                existing_email,
-                values,
-            )
-        ):
+        changed = existing_email is not None and EmailService.preprocessing_source_changed(
+            existing_email, values,
+        )
+        if changed:
             update_values["body_clean"] = None
             update_values["classification_flags"] = None
 
             if (
-                existing_email.status == EmailStatus.SKIPPED
-                and existing_email.skip_reason == "empty_email"
+                existing_email.status in (EmailStatus.PROCESSED, EmailStatus.FAILED)
+                or (existing_email.status == EmailStatus.SKIPPED
+                    and existing_email.skip_reason == "empty_email")
             ):
                 update_values["status"] = EmailStatus.PENDING
                 update_values["skip_reason"] = None
@@ -257,7 +269,10 @@ class EmailService:
             **update_values
         )
 
-        session.execute(statement)
+        result = session.execute(statement)
 
         if existing_email is not None:
+            email_id = existing_email.id
             session.expire(existing_email)
+            return email_id, False, changed
+        return result.lastrowid, True, False

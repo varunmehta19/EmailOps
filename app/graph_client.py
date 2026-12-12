@@ -4,6 +4,7 @@ import os
 import time
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
+from urllib.parse import quote
 
 import httpx
 from dotenv import load_dotenv
@@ -57,6 +58,11 @@ class MicrosoftGraphClient:
             )
 
         self.base_url = self.base_url.rstrip("/")
+
+    @property
+    def personal_mailbox(self) -> bool:
+        """The consumers authority signs in personal Microsoft accounts only."""
+        return self.auth.authority.rstrip("/").casefold() == "https://login.microsoftonline.com/consumers"
 
     def _get_headers(self) -> dict[str, str]:
         """Build authenticated Graph request headers."""
@@ -134,6 +140,7 @@ class MicrosoftGraphClient:
         params: dict | None = None,
         email_request: bool = False,
         page_size: int | None = None,
+        batch: list[dict] | None = None,
     ) -> dict:
         """Execute a Graph GET request with bounded retries."""
 
@@ -152,12 +159,14 @@ class MicrosoftGraphClient:
                 )
 
             try:
-                response = httpx.get(
-                    url,
-                    headers=headers,
-                    params=params,
-                    timeout=REQUEST_TIMEOUT,
-                )
+                if batch is None:
+                    response = httpx.get(
+                        url, headers=headers, params=params, timeout=REQUEST_TIMEOUT,
+                    )
+                else:
+                    response = httpx.post(
+                        url, headers=headers, json={"requests": batch}, timeout=REQUEST_TIMEOUT,
+                    )
             except httpx.TransportError:
                 if attempt >= MAX_RETRIES:
                     raise
@@ -221,6 +230,57 @@ class MicrosoftGraphClient:
                     "id,displayName,mail,userPrincipalName"
                 ),
             },
+        )
+
+    def get_folder_metadata(self, folder: str) -> dict:
+        return self._request_json(
+            f"{self.base_url}/me/mailFolders/{quote(folder, safe='')}",
+            params={"$select": "id,parentFolderId,displayName"},
+            email_request=True,
+        )
+
+    def get_message_metadata_batch(self, message_ids: list[str]) -> dict[str, tuple[int, dict]]:
+        """Look up primary-mailbox message locations without requesting bodies."""
+        requests = [
+            {
+                "id": str(index), "method": "GET",
+                "url": f"/me/messages/{quote(message_id, safe='')}?$select=id,parentFolderId",
+                "headers": {"Prefer": 'IdType="ImmutableId"'},
+            }
+            for index, message_id in enumerate(message_ids)
+        ]
+        payload = self._request_json(f"{self.base_url}/$batch", batch=requests)
+        responses = payload.get("responses")
+        if not isinstance(responses, list):
+            raise RuntimeError("Invalid Microsoft Graph batch response.")
+        indexed = {}
+        duplicates = set()
+        for item in responses:
+            if isinstance(item, dict) and isinstance(item.get("id"), str):
+                key = item["id"]
+                if key in indexed:
+                    duplicates.add(key)
+                indexed[key] = item
+        return {
+            message_id: (item["status"], item["body"])
+            for index, message_id in enumerate(message_ids)
+            if str(index) not in duplicates
+            and (item := indexed.get(str(index)))
+            and type(item.get("status")) is int and isinstance(item.get("body"), dict)
+        }
+
+    def get_message_metadata(self, message_id: str) -> dict:
+        return self._request_json(
+            f"{self.base_url}/me/messages/{quote(message_id, safe='')}",
+            params={"$select": "id,parentFolderId,toRecipients"}, email_request=True,
+        )
+
+    def get_inbox_message(self, message_id: str) -> dict:
+        """Hydrate only a confirmed Inbox candidate."""
+        return self._request_json(
+            f"{self.base_url}/me/mailFolders/inbox/messages/{quote(message_id, safe='')}",
+            params={"$select": ",".join((*EMAIL_SELECT_FIELDS, "parentFolderId"))},
+            email_request=True,
         )
 
     def get_latest_emails(
@@ -302,6 +362,7 @@ class MicrosoftGraphClient:
 
         changes = []
         visited_urls = set()
+        self.delta_pages_processed = 0
 
         while True:
             if url in visited_urls:
@@ -332,7 +393,13 @@ class MicrosoftGraphClient:
                         "Microsoft Graph message ID missing."
                     )
 
-                changes.append(change)
+                # A legacy delta token can still select body fields. Only the
+                # identity and removal event leave the delta transport.
+                event = {"id": change["id"]}
+                if "@removed" in change:
+                    event["@removed"] = change["@removed"]
+                changes.append(event)
+            self.delta_pages_processed += 1
 
             next_link = payload.get("@odata.nextLink")
             delta_link = payload.get("@odata.deltaLink")
@@ -374,7 +441,7 @@ class MicrosoftGraphClient:
         )
 
         params = {
-            "$select": ",".join(EMAIL_SELECT_FIELDS),
+            "$select": "id,parentFolderId",
             "$filter": f"receivedDateTime ge {cutoff}",
         }
 
