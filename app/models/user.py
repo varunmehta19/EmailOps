@@ -3,10 +3,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, Integer, String, Text, text
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, Integer, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -20,6 +20,13 @@ class User(Base):
     """Store user identity and Outlook synchronization state."""
 
     __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint(
+            "auto_sync_minutes IN (5, 10, 15, 30, 60)",
+            name="auto_sync_minutes",
+        ),
+        CheckConstraint("appearance IN ('system', 'light', 'dark')", name="appearance"),
+    )
 
     id: Mapped[int] = mapped_column(
         Integer,
@@ -53,6 +60,19 @@ class User(Base):
         DateTime,
         nullable=True,
     )
+
+    # NULL means automatic synchronization is off.
+    auto_sync_minutes: Mapped[int | None] = mapped_column(
+        Integer().evaluates_none(), server_default=text("5")
+    )
+    deadline_reminders_enabled: Mapped[bool] = mapped_column(
+        Boolean, server_default=text("1")
+    )
+    overdue_reminders_enabled: Mapped[bool] = mapped_column(
+        Boolean, server_default=text("1")
+    )
+    appearance: Mapped[str] = mapped_column(String(6), server_default="system")
+    notification_batch: Mapped[date | None] = mapped_column(Date)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime,

@@ -69,8 +69,8 @@ class OutlookMailbox:
             identity = entry.get("emailAddress") if isinstance(entry, dict) else None
             if isinstance(identity, dict):
                 address, name = identity.get("address"), identity.get("name")
-                if isinstance(address, str) and isinstance(name, str) and address and name:
-                    recipients.append((address, name))
+                if isinstance(address, str) and address.strip():
+                    recipients.append((address.strip(), name.strip() if isinstance(name, str) else ""))
         return MessageLocation(folders[parent], parent, tuple(recipients))
 
     def _classify_folder(self, parent: str, folders: dict[str, str]) -> None:

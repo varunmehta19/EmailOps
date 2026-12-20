@@ -2,18 +2,19 @@
 
 import json
 import os
-from collections.abc import Iterator
-from datetime import timezone
+from collections.abc import Callable, Iterator
+from datetime import datetime, timezone
 from time import perf_counter
 
 import httpx2
 from google import genai
 from google.genai import types
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 
 from app.database import SessionLocal
 from app.email_service import EmailService
 from app.extraction_prompt import _read_recipients
+from app.extraction_retry import retry_not_before
 from app.gemini_extractor import GeminiExtractionError, GeminiExtractor
 from app.models import Email, EmailStatus, ProcessingLog, User
 from app.outlook_mailbox import OutlookMailbox
@@ -21,6 +22,9 @@ from app.real_email_gate import (
     EXTRACTABLE_STATUSES, OutlookMessageUnavailable, RealEmailExtractionDisabled, RealEmailExtractionError,
     contains_application_secret, require_real_email_extraction,
 )
+from app.task_persistence import persist_personal_tasks
+from app.task_reconciliation import reconcile_tasks
+from app.task_timing import ist_now
 
 def _pending(user_id: int):
     return (
@@ -56,14 +60,19 @@ def extraction_counts(user_id: int, inserted_ids: tuple[int, ...] = ()) -> dict[
 class RealEmailExtractionService:
     """Use a row lock to prevent concurrent attempts for the same email."""
 
-    def __init__(self, extractor: GeminiExtractor, mailbox: OutlookMailbox):
+    def __init__(
+        self, extractor: GeminiExtractor, mailbox: OutlookMailbox, *,
+        clock: Callable[[], datetime] | None = None,
+    ):
         self.extractor = extractor
         self.mailbox = mailbox
+        self.clock = clock
 
     def process(
         self, user_id: int, *, limit: int | None = None, include_history: bool = False,
         email_id: int | None = None, capture_details: bool = False,
         deferred_ids: frozenset[str] = frozenset(),
+        ensure_active: Callable[[], None] | None = None,
     ) -> Iterator[dict]:
         require_real_email_extraction()
         mailbox_scope = Email.user.has(User.ms_email == self.mailbox.address)
@@ -74,11 +83,21 @@ class RealEmailExtractionService:
             query = query.where(Email.id == email_id)
         elif not include_history:
             query = query.where(_automatically_eligible())
+        # Preserve priority across unrelated conversations, but process the
+        # eligible messages within one conversation from original to latest.
+        conversation = Email.conversation_id.collate("utf8mb4_bin")
+        per_message = case((conversation.is_(None) | (conversation == ""), Email.id))
+        thread = (conversation, per_message)
+        newest = func.max(Email.received_at).over(partition_by=thread)
+        newest_id = func.max(Email.id).over(partition_by=thread)
         with SessionLocal() as session:
-            ids = session.scalars(query.order_by(Email.received_at.desc(), Email.id.desc()).limit(limit)).all()
+            ids = session.scalars(query.order_by(newest.desc(), newest_id.desc(), Email.received_at, Email.id)
+                                  .limit(limit)).all()
         automatic = not include_history and email_id is None
         for candidate_id in ids:
             require_real_email_extraction()
+            if ensure_active is not None:
+                ensure_active()
             with SessionLocal.begin() as session:
                 candidate = select(Email).where(
                     *_pending(user_id), mailbox_scope, Email.id == candidate_id,
@@ -88,22 +107,30 @@ class RealEmailExtractionService:
                 email = session.scalar(candidate.with_for_update(skip_locked=True))
                 if email is None:
                     continue
-                result = self._process_locked(session, email, capture_details)
+                result = self._process_locked(session, email, capture_details, ensure_active)
             # Display only after committing the terminal outcome.
             yield result
             if result["outcome"] == "temporary_failure":
                 break
 
-    def _process_locked(self, session, email: Email, capture_details: bool) -> dict:
+    def _process_locked(self, session, email: Email, capture_details: bool, ensure_active=None) -> dict:
         started = perf_counter()
         trace: dict = {}
         response = None
         error = None
+        next_retry = None
+        persisted_tasks = 0
+        reconciled_tasks = 0
+        recipient_names: dict[str, str] = {}
 
         def check_active():
+            if ensure_active is not None:
+                ensure_active()
             location = self.mailbox.locate(email.graph_message_id)
             if location.state != "active":
                 raise OutlookMessageUnavailable(location.state)
+            recipient_names.clear()
+            recipient_names.update(location.recipients)
             return location.recipients
 
         try:
@@ -132,9 +159,19 @@ class RealEmailExtractionService:
                 # Configuration/access failures can recover on a later run. Do
                 # not consume the rest of the mailbox against a blocked account.
                 outcome = "temporary_failure"
+                failure_time = self.clock() if self.clock is not None else datetime.now(timezone.utc)
+                next_retry = retry_not_before(failure_time, exc.retry_delay)
             else:
                 outcome = "failed"
         else:
+            if ensure_active is not None:
+                ensure_active()
+            today = ist_now(self.clock() if self.clock is not None else None).date()
+            remaining, reconciled_tasks = reconcile_tasks(session, email, response, today=today)
+            persisted_tasks = persist_personal_tasks(
+                session, email, remaining, mailbox_address=self.mailbox.address,
+                recipient_names=recipient_names, today=today,
+            )
             outcome = "tasks_found" if response.tasks else "no_tasks"
 
         email.status = EmailStatus.PROCESSED if response is not None else EmailStatus.FAILED
@@ -142,6 +179,7 @@ class RealEmailExtractionService:
         session.add(ProcessingLog(
             email_id=email.id, model=self.extractor.model, status=outcome, error=error,
             input_tokens=usage.get("input"), output_tokens=usage.get("output"),
+            retry_not_before=next_retry,
         ))
         source = {
             "subject": email.subject, "sender": {"name": email.sender_name, "email": email.sender_email},
@@ -166,6 +204,8 @@ class RealEmailExtractionService:
             "email_id": email.id, "model": self.extractor.model, "outcome": outcome,
             "error": error, "source": source, "final": final, "trace": trace,
             "validation_changes": changes, "seconds": perf_counter() - started,
+            "persisted_tasks": persisted_tasks,
+            "reconciled_tasks": reconciled_tasks,
         }
 
 

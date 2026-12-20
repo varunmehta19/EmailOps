@@ -19,6 +19,7 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    Text,
     and_,
     text,
 )
@@ -99,6 +100,17 @@ class Task(Base):
         Date,
         nullable=True,
     )
+
+    notes: Mapped[str | None] = mapped_column(Text)
+    deadline_alternatives: Mapped[list[str] | None] = mapped_column(
+        JSON(none_as_null=True)
+    )
+    deadline_unclear: Mapped[bool] = mapped_column(Boolean, server_default=text("0"))
+    due_date_locked: Mapped[bool] = mapped_column(Boolean, server_default=text("0"))
+    explicit_urgency: Mapped[bool] = mapped_column(Boolean, server_default=text("0"))
+    explicit_non_urgency: Mapped[bool] = mapped_column(Boolean, server_default=text("0"))
+    needs_review: Mapped[bool] = mapped_column(Boolean, server_default=text("0"))
+    review_reasons: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True))
 
     extracted_priority: Mapped[TaskPriority | None] = mapped_column(
         Enum(

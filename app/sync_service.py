@@ -19,13 +19,17 @@ from app.user_service import UserService
 class SyncService:
     """Coordinate Outlook synchronization with MySQL persistence."""
 
-    def __init__(self):
-        self.graph_client = MicrosoftGraphClient()
+    def __init__(self, graph_client: MicrosoftGraphClient | None = None):
+        self.graph_client = graph_client if graph_client is not None else MicrosoftGraphClient()
 
-    def sync_inbox(self) -> dict:
+    def sync_inbox(self, *, expected_address: str | None = None, ensure_active=None) -> dict:
         """Synchronize Inbox messages and persist the delta checkpoint."""
 
+        if ensure_active is not None:
+            ensure_active()
         profile = self.graph_client.get_user_profile()
+        if expected_address is not None and UserService.profile_address(profile) != expected_address.casefold():
+            raise RuntimeError("The authenticated Outlook mailbox changed.")
 
         user = UserService.get_or_create_user(profile)
         self.mailbox = OutlookMailbox(self.graph_client, user.ms_email)
@@ -66,6 +70,8 @@ class SyncService:
         updated_count = 0
         deleted_count = 0
 
+        if ensure_active is not None:
+            ensure_active()
         with SessionLocal.begin() as session:
             database_user = session.execute(
                 select(User)

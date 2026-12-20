@@ -1,8 +1,10 @@
 # EmailOps
 
-EmailOps is an academic prototype for turning email requests and commitments into structured tasks. The normal Outlook workflow synchronizes and preprocesses email locally, then extracts tasks from eligible stored Outlook records when real-email extraction is enabled.
+EmailOps is a local personal task manager for one Outlook account. It keeps email-derived tasks, their source messages, account settings, and in-app notifications in MySQL. The Windows CMD workflow and Streamlit dashboard share the same processing and privacy controls.
 
-**Phase 2 is complete, approved and locked.** Task 110 closes the Outlook extraction and deletion follow-up. [Phase 2 handover and final-project reminders](docs/PHASE_2_HANDOVER.md)
+Phase 2 and Phase 3 are closed and approved. The user completed Phase 3 manual acceptance on 20 December 2026. [Phase 3 handover](docs/PHASE_3_HANDOVER.md#formal-closure) · [Closure verification](docs/PHASE_3_VERIFICATION.md#formal-closure-verification) · [Phase 2 handover](docs/PHASE_2_HANDOVER.md)
+
+The [recovery plan](docs/PHASE_3_RECOVERY_PLAN.md) records the extraction corrections. The [final dashboard and authentication plan](docs/PHASE_3_FINAL_DASHBOARD_AUTH_PLAN.md) records the final acceptance requirements.
 
 ## Architecture and current scope
 
@@ -18,13 +20,18 @@ flowchart TD
     R --> H
     H --> I["Pydantic parsing and validation"]
     I --> J["Local date, priority and evidence checks"]
-    J --> O["Recorded outcome and console task display"]
+    J --> O["Personal tasks and processing outcome in one MySQL transaction"]
+    O --> P["Local FastAPI"]
+    P --> Q["Streamlit dashboard"]
+    S["APScheduler in the backend"] --> B
+    S --> N["Priority refresh and in-app reminders"]
+    N --> P
     K["Saved results and local reference labels"] --> L["Offline evaluator"]
 ```
 
 - **Integrated Outlook workflow.** `main.py` synchronizes Outlook Inbox changes and preprocesses persisted emails. Microsoft Graph uses read-only mail and profile scopes. MySQL stores raw and cleaned bodies separately. The sync checkpoint prevents the next run from starting the same delta retrieval from scratch, and updated source fields invalidate outdated preprocessing.
 - **Local context preparation.** The cleaner preserves meaningful text and conversation history, including quoted content, visible link destinations, and image alternative text. Classification records signals such as automatic replies, newsletters, calendar messages, short bodies, and attachment status. Only reliably empty emails are skipped by preprocessing. Context preparation includes the subject, sender, To and CC, UTC and local receipt times, timezone, flags, and the full cleaned body. Attachment payloads stay outside the context.
-- **Real-email extraction workflow.** The CLI selects eligible stored email for the authenticated mailbox, uses its persisted context, records extraction outcomes in MySQL, and prints validated tasks. The task results themselves are displayed during the run; writing task records and integrating a dashboard, scheduling or calendar operations remain future work.
+- **Task workflow.** When extraction is explicitly enabled, the CLI or backend selects eligible email for the authenticated mailbox. Validated personal actions, source links and processing outcomes persist together. Plausible actions with unclear ownership or task validity appear in Needs Review. The task manager keeps original extraction evidence and manual edits separately.
 - **Synthetic extraction workflow.** The existing fixture-ID entry point and its SHA-256 checks remain supported independently.
 
 ## Extraction behavior
@@ -49,11 +56,11 @@ The experiment report `EmailOps_Simple_Email_Two_Model_Comparison.md` in Windows
 | Normal | The default for standard tasks, including deadlines two or more days away and tasks with no deadline or urgency cue. |
 | Low | Explicit non-urgency with no overriding deadline or urgency. |
 
-Extraction priority uses the reliable email-local receipt date. Conflicting cues without an overriding deadline are flagged for review. Priority updates as time passes are deferred to Phase 3.
+Original extraction priority uses the reliable email-local receipt date. Active task priority and deadline classifications use the current IST calendar date. An earlier valid alternative drives priority, sorting and reminder timing. A task becomes Potentially Overdue when its first option has passed and another option is still current or upcoming. Manual Priority locks remain in effect until Automatic is selected. An unclear deadline alone leaves a confirmed task active.
 
 ## Windows CMD workflows
 
-Run from the repository root using the existing `.venv`. The latest Task 106 verification used Python 3.15.2. The dependencies are listed in `requirements.txt`.
+Run from the repository root using the existing `.venv`. Phase 3 was verified on Windows with Python 3.15.2 and MySQL 8.0.28. Runtime dependencies, including FastAPI, Uvicorn, Streamlit and APScheduler, are listed in `requirements.txt`.
 
 For a local configuration, copy the template only if a local `.env` does not already exist.
 
@@ -65,6 +72,32 @@ if not exist .env copy .env.example .env
 - Outlook sync uses `MICROSOFT_CLIENT_ID`, `MICROSOFT_AUTHORITY`, and `MICROSOFT_GRAPH_BASE_URL`. MSAL uses a Windows DPAPI-encrypted token cache under local application data.
 - An approved synthetic runner supplies its Gemini transport using local `GEMINI_API_KEY`. The extractor reads `GEMINI_MODEL` and `LLM_CALL_PAUSE_SECONDS` unless provided explicitly. Keep local credentials and token caches out of Git.
 - Set `ENABLE_REAL_EMAIL_EXTRACTION=true` to send eligible Outlook email and its extraction metadata to the Gemini Developer API through the normal workflow. This setting is the authorization. It requires no per-email approval or synthetic fixture. Set it to `false` to stop real-email transmission and retain synchronization, preprocessing, and synthetic testing. Missing or invalid values disable the real route. Start a new application process after changing `.env` so the new setting is loaded.
+
+### Database preparation and dashboard startup
+
+Use the guarded disposable server for verification. The Phase 3 head and the verified project revision are `e9d1b67a20c4`. Follow the [Windows CMD migration and recovery procedure](docs/PHASE_3_DATABASE_MIGRATION.md) for the disposable rehearsal or any separately approved project migration.
+
+```cmd
+.venv\Scripts\python.exe -B tests\verification\disposable_mysql.py run -m alembic current
+rem For a fresh dedicated test schema, apply the migrations through the guard.
+.venv\Scripts\python.exe -B tests\verification\disposable_mysql.py run -m alembic upgrade head
+.venv\Scripts\python.exe -B tests\verification\disposable_mysql.py run -m alembic check
+```
+
+After the intended schema reaches the head, use a separate CMD window for each service. The API binds to `127.0.0.1:8765`. Open `http://localhost:8501/` so the browser uses the same host as the Microsoft callback. Stop each service with Ctrl+C.
+
+```cmd
+.venv\Scripts\python.exe -B -m app.api_server
+```
+
+```cmd
+.venv\Scripts\python.exe -B -m streamlit run dashboard.py
+```
+
+- **Account and data.** Open `http://localhost:8501/` and select **Sign in with Microsoft**. The dashboard requires an application session tied to the verified existing Outlook identity in addition to the local DPAPI service credential. Signing out or restarting FastAPI requires a new dashboard sign-in. Outlook authorization, preferences and scheduled jobs remain independent. The CLI remains available independently. [Microsoft callback setup and acceptance](docs/PHASE_3_HANDOVER.md#microsoft-dashboard-sign-in)
+- **Task management.** Dashboard shows the live metrics and Requires attention. My Tasks lists confirmed pending actions with search, multiple deadline and priority selections, and sorting. Needs Review, Completed and Discarded have their own views. Edit opens inside the selected open task card. Save applies the changed fields and Cancel closes the form. An original Outlook link is available where the stored message link passes local validation.
+- **Sync and reminders.** The header shows the latest successful Graph sync in IST. Settings persist appearance, the automatic sync interval, and the two reminder preferences. New accounts default to five-minute sync with both reminders enabled. Manual sync remains available with automatic sync Off. Background extraction respects the provider's Retry-After and a 15-minute retry floor. The bell displays only the latest 9 AM IST batch, and read or clear actions apply to that batch.
+- **Troubleshooting.** Check the API with `curl http://127.0.0.1:8765/health`. If tasks remain unavailable, check the configured MySQL revision, the local API process and the cached Outlook account. A failed or partial sync preserves the previous successful timestamp unless Graph actually saved a new checkpoint.
 
 ### Sync, preprocessing and extraction
 
@@ -90,14 +123,15 @@ Normal execution follows all Graph delta pages, saves changes, and preprocesses 
 
 ### Tests and database verification
 
-The complete suite expects the configured MySQL database to be running. MySQL integration tests use synthetic data in rollback-isolated transactions. Provider responses used by the permanent tests are mocked.
+Start the dedicated disposable server and migrate its test schema as described above. The launcher verifies its database name, loopback port and data directory before running each command. MySQL tests use synthetic data and the provider calls are mocked. Use a fresh `--phase3-temp` name on each run.
 
 ```cmd
-.venv\Scripts\python.exe -B -m pytest -q
-.venv\Scripts\python.exe -B -m alembic current
-.venv\Scripts\python.exe -B -m alembic heads
-.venv\Scripts\python.exe -B -m alembic check
+.venv\Scripts\python.exe -B tests\verification\disposable_mysql.py run -m pytest -q -ra -p no:cacheprovider --phase3-temp=pytest-readme-first-run
+.venv\Scripts\python.exe -B tests\verification\disposable_mysql.py run tests\run_browser_integration.py
+.venv\Scripts\python.exe -B tests\verification\disposable_mysql.py run tests\run_browser_auth.py
 ```
+
+With Edge and the optional Playwright 1.66.0 verification dependency installed, the guarded disposable harness can run `tests\run_browser_integration.py`. It starts FastAPI and Streamlit on loopback with fake Graph and Gemini providers. For the exact verification commands and recovery procedure, see the [Phase 3 handover](docs/PHASE_3_HANDOVER.md).
 
 Task 106 collected and passed **408 tests**, including **all six MySQL integration tests**, with zero failures, skips, deselections, or pytest warnings. The database revision and Alembic head were both `b8f63a2d901e`. Alembic found no schema drift. Integration and security checks used local probes and mocks, with zero live Gemini or Outlook calls. [Detailed verification and commands](docs/PHASE_2_PROGRESS.md#task-106-verification-approved)
 
@@ -134,5 +168,6 @@ The four evaluation cohorts contain **79 distinct synthetic emails** across seve
 
 - Historical offline analysis, reference-label conflicts, and complex-email deadline regressions remain unresolved. Complex threads, ambiguous timing, and missing context can still produce incomplete or uncertain tasks.
 - Provider availability can interrupt extraction. Flash-Lite's remaining eight simple cases will stay unrun. Flash-Lite remains the default and no more Phase 2 live testing is planned.
-- Real Outlook extraction runs only when explicitly enabled. Automatic model fallback and scheduled priority updates are deferred.
-- Task persistence integration, task deduplication, dashboard, scheduling, and calendar workflows are future work.
+- Real Outlook extraction uses the explicit opt-in. The latest Phase 3 implementation was verified using synthetic data and fake providers. Calendar integration and automatic model fallback remain deferred.
+- Cross-email reconciliation requires an unambiguous original action in a verified same-sender thread. Explicit reminders can reuse the original obligation when the complete request, grounded action, ownership and resolved dates match. Ambiguous cases remain separate or require user review. Historical task backfill remains deferred.
+- The extensive offline extraction accuracy review and the separately approved local and GitHub cleanup remain due at full-project completion. [Final-project obligations](docs/PHASE_3_HANDOVER.md#limitations-and-final-project-carry-forwards)

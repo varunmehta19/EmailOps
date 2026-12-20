@@ -1,11 +1,13 @@
 """Pydantic schemas for structured email task extraction."""
 
+from dataclasses import dataclass
 from datetime import date
 from typing import Annotated, Literal
 
 from pydantic import (
     BaseModel,
     ConfigDict,
+    PrivateAttr,
     StringConstraints,
     model_validator,
 )
@@ -26,6 +28,23 @@ DatabaseText = Annotated[
 ]
 
 Priority = Literal["high", "normal", "low"]
+
+
+@dataclass(frozen=True, slots=True)
+class TaskAssessment:
+    """Locally derived metadata outside the provider's response contract."""
+
+    deadline_alternatives: tuple[date, ...] = ()
+    deadline_range_start: date | None = None
+    deadline_unclear: bool = False
+    explicit_urgency: bool = False
+    explicit_non_urgency: bool = False
+    review_reasons: tuple[str, ...] = ()
+    action_grounded: bool = False
+    action_location_ambiguous: bool = False
+    shared_owners: tuple[str, ...] = ()
+    owner_address: str | None = None
+    explicit_assignment: bool = False
 
 
 class TaskEvidence(BaseModel):
@@ -56,6 +75,17 @@ class ExtractedTask(BaseModel):
     priority: Priority
     evidence: TaskEvidence
     requires_review: bool
+    _assessment: TaskAssessment = PrivateAttr(default_factory=TaskAssessment)
+
+    @property
+    def assessment(self) -> TaskAssessment:
+        """Return the metadata derived by local validation."""
+        return self._assessment
+
+    def with_assessment(self, assessment: TaskAssessment) -> "ExtractedTask":
+        task = self.model_copy()
+        task._assessment = assessment
+        return task
 
     @model_validator(mode="after")
     def validate_evidence(self) -> "ExtractedTask":

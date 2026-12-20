@@ -48,8 +48,8 @@ class DeltaSyncExpiredError(RuntimeError):
 class MicrosoftGraphClient:
     """Access Microsoft Graph using delegated authentication."""
 
-    def __init__(self):
-        self.auth = MicrosoftAuth()
+    def __init__(self, auth: MicrosoftAuth | None = None):
+        self.auth = auth if auth is not None else MicrosoftAuth()
         self.base_url = os.getenv("MICROSOFT_GRAPH_BASE_URL")
 
         if not self.base_url:

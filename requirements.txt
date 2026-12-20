@@ -1,5 +1,6 @@
 msal
 msal-extensions
+PyJWT[crypto]==2.15.1
 httpx
 httpx2
 python-dotenv
@@ -11,3 +12,7 @@ google-genai
 pydantic
 pytest
 tzdata
+fastapi==0.168.0
+uvicorn==0.57.0
+streamlit==1.68.0
+APScheduler==3.11.3

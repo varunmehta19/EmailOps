@@ -3,12 +3,13 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     Boolean,
+    Date,
     DateTime,
     Enum,
     ForeignKey,
@@ -39,6 +40,7 @@ class Reminder(Base):
 
     __table_args__ = (
         UniqueConstraint("task_id", "kind", "remind_at"),
+        UniqueConstraint("task_id", "notification_batch"),
         Index(None, "sent", "remind_at"),
     )
 
@@ -80,6 +82,10 @@ class Reminder(Base):
         DateTime,
         nullable=True,
     )
+
+    notification_batch: Mapped[date | None] = mapped_column(Date)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime)
+    cleared_at: Mapped[datetime | None] = mapped_column(DateTime)
 
     task: Mapped[Task] = relationship(
         back_populates="reminders",

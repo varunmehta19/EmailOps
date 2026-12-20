@@ -208,15 +208,25 @@ def test_transient_failures_count_toward_pacing(approved_case, failure):
     assert clock.sleeps == [7]
 
 
-def test_retries_are_bounded_and_use_exponential_backoff(approved_case):
-    call = Mock(side_effect=api_error(503))
+@pytest.mark.parametrize(("failure", "category", "status"), [
+    (api_error(503), "provider_unavailable", 503),
+    (api_error(429), "rate_limit", 429),
+    (httpx2.ReadTimeout("private provider details"), "timeout", None),
+    (httpx2.ConnectError("private provider details"), "transport_error", None),
+])
+def test_retries_are_bounded_and_use_exponential_backoff(approved_case, failure, category, status):
+    call = Mock(side_effect=failure)
     clock = FakeClock()
 
     with pytest.raises(GeminiExtractionError, match="after 3 attempts") as raised:
         make_extractor(call, clock, pause_seconds=0).extract(approved_case)
 
     assert raised.value.retryable is True
-    assert raised.value.status_code == 503
+    assert raised.value.status_code == status
+    assert category in str(raised.value)
+    assert "private provider details" not in str(raised.value)
+    if status:
+        assert f"HTTP {status}" in str(raised.value)
     assert call.call_count == 3
     assert clock.sleeps == [2, 4]
 
@@ -288,6 +298,20 @@ def test_pydantic_evidence_requirements_apply_to_model_output(approved_case, tas
         make_extractor(call, FakeClock()).extract(approved_case)
 
     call.assert_called_once()
+
+
+def test_schema_diagnostics_exclude_unknown_keys_and_values(approved_case, task_json):
+    task_json["tasks"][0]["requires_review"] = "private value"
+    task_json["tasks"][0]["private key"] = "private value"
+    call = Mock(return_value=response(json.dumps(task_json)))
+
+    with pytest.raises(GeminiExtractionError) as raised:
+        make_extractor(call, FakeClock()).extract(approved_case)
+
+    diagnostic = str(raised.value)
+    assert "tasks.0.requires_review: bool_type" in diagnostic
+    assert "tasks.0.<unknown>: extra_forbidden" in diagnostic
+    assert "private" not in diagnostic
 
 
 @pytest.mark.parametrize("pause", ["invalid", "-1", "nan", "inf"])

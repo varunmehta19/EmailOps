@@ -18,7 +18,7 @@ from google.genai import errors, types
 from pydantic import ValidationError
 
 from app.extraction_prompt import EXTRACTION_SYSTEM_INSTRUCTION
-from app.extraction_schemas import TaskExtractionResult
+from app.extraction_schemas import ExtractedTask, TaskEvidence, TaskExtractionResult
 from app.extraction_validation import validate_extraction
 from app.synthetic_email_gate import SyntheticEmailGateError, load_approved_email_context
 
@@ -33,6 +33,33 @@ _MAX_RETRY_WAIT_SECONDS = 60
 _REQUEST_TIMEOUT_MS = 30_000
 _RETRYABLE_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
 _LOGGER = logging.getLogger(__name__)
+_RESPONSE_FIELDS = TaskExtractionResult.model_fields.keys() | ExtractedTask.model_fields.keys() | TaskEvidence.model_fields.keys()
+
+
+def _http_failure(status: int | None) -> str:
+    if status == 408:
+        return "timeout"
+    if status == 429:
+        return "rate_limit"
+    if status in {401, 403}:
+        return "authentication_or_permission"
+    if status is not None and 500 <= status < 600:
+        return "provider_unavailable"
+    return "http_error"
+
+
+def _schema_issues(issues: list) -> str:
+    summaries = []
+    for issue in issues[:8]:
+        location = issue["loc"]
+        segments = [
+            str(part) if type(part) is int or (
+                part in _RESPONSE_FIELDS and not (issue["type"] == "extra_forbidden" and index == len(location) - 1)
+            ) else "<unknown>"
+            for index, part in enumerate(location)
+        ]
+        summaries.append(f"{'.'.join(segments) or '<root>'}: {issue['type']}")
+    return "; ".join(summaries)
 
 
 def _log_event(event: str, run_id: str, status: str, **fields: object) -> None:
@@ -57,11 +84,18 @@ class GeminiExtractionError(RuntimeError):
         retryable: bool = False,
         status_code: int | None = None,
         invalid_response: bool = False,
+        retry_delay: float = 0.0,
+        category: str | None = None,
     ) -> None:
+        if category:
+            status = f", HTTP {status_code}" if status_code is not None else ""
+            message = f"{message} [{category}{status}]"
         super().__init__(message)
+        self.category = category
         self.retryable = retryable
         self.status_code = status_code
         self.invalid_response = invalid_response
+        self.retry_delay = retry_delay
 
 
 def _retry_after_seconds(error: errors.APIError) -> float:
@@ -145,8 +179,10 @@ class GeminiExtractor:
     ) -> TaskExtractionResult:
         """Extract under the caller's mailbox-scoped database transaction."""
         from app.real_email_gate import load_real_email_context, require_real_email_extraction
+        from app.models import User
 
         context = load_real_email_context(session, user_id, email_id, mailbox_address=mailbox_address)
+        mailbox_identity = (mailbox_address, session.get(User, user_id).display_name)
         recipient_names: dict[str, str] = {}
 
         def before_request():
@@ -161,6 +197,7 @@ class GeminiExtractor:
             context, uuid4().hex, email_id=email_id,
             before_request=before_request, trace=trace,
             capture_details=capture_details, recipient_names=recipient_names,
+            mailbox_identity=mailbox_identity,
         )
 
     def _extract_context(
@@ -168,6 +205,7 @@ class GeminiExtractor:
         before_request: Callable[[], None] | None = None,
         trace: dict | None = None, capture_details: bool = False,
         recipient_names: dict[str, str] | None = None,
+        mailbox_identity: tuple[str, str | None] | None = None,
         **identity: object,
     ) -> TaskExtractionResult:
         status = "request_failed"
@@ -179,7 +217,9 @@ class GeminiExtractor:
             parsed = self._validate_response(response)
             if capture_details and trace is not None:
                 trace["parsed"] = parsed.model_dump(mode="json")
-            result = validate_extraction(parsed, email_context, recipient_names=recipient_names)
+            result = validate_extraction(
+                parsed, email_context, recipient_names=recipient_names, mailbox_identity=mailbox_identity,
+            )
             status = "succeeded"
             return result
         finally:
@@ -218,9 +258,12 @@ class GeminiExtractor:
             raise GeminiExtractionError("Gemini returned no JSON content.", invalid_response=True)
         try:
             return TaskExtractionResult.model_validate_json(text)
-        except ValidationError:
+        except ValidationError as error:
+            issues = error.errors(include_url=False, include_context=False, include_input=False)
+            kind = "malformed JSON" if any(issue["type"] == "json_invalid" for issue in issues) else "schema validation failed"
             raise GeminiExtractionError(
-                "Gemini returned invalid task extraction JSON.", invalid_response=True,
+                f"Gemini returned invalid task extraction JSON ({kind}). {_schema_issues(issues)}",
+                invalid_response=True,
             ) from None
 
     def _request(
@@ -228,12 +271,14 @@ class GeminiExtractor:
         before_request: Callable[[], None] | None, trace: dict | None,
     ) -> types.GenerateContentResponse:
         status_code = None
+        category = "cooldown"
         for attempt in range(1, _MAX_ATTEMPTS + 1):
             now = self._monotonic()
             cooldown = self._retry_at - now
             if cooldown > _MAX_RETRY_WAIT_SECONDS:
                 raise GeminiExtractionError(
-                    "Gemini retry is deferred by the provider cooldown.", retryable=True
+                    "Gemini retry is deferred by the provider cooldown.", retryable=True,
+                    retry_delay=cooldown, category="cooldown",
                 )
             wait = max(self._next_call_at - now, cooldown)
             if wait > 0:
@@ -252,24 +297,21 @@ class GeminiExtractor:
                 )
             except errors.APIError as error:
                 status_code = error.code if type(error.code) is int else None
+                category = _http_failure(status_code)
                 attempt_info.update(outcome="http_error", http_status=status_code)
                 _log_event(
                     "gemini_request", run_id, "http_error",
                     attempt=attempt, http_status=status_code,
                 )
                 if status_code not in _RETRYABLE_STATUSES:
-                    message = (
-                        f"Gemini request failed with HTTP {status_code}."
-                        if status_code is not None
-                        else "Gemini request failed."
-                    )
                     raise GeminiExtractionError(
-                        message, status_code=status_code
+                        "Gemini request failed.", status_code=status_code, category=category,
                     ) from None
                 retry_after = _retry_after_seconds(error)
-            except (httpx.TransportError, httpx2.TransportError):
-                attempt_info["outcome"] = "transport_error"
-                _log_event("gemini_request", run_id, "transport_error", attempt=attempt)
+            except (httpx.TransportError, httpx2.TransportError) as error:
+                category = "timeout" if isinstance(error, (httpx.TimeoutException, httpx2.TimeoutException)) else "transport_error"
+                attempt_info["outcome"] = category
+                _log_event("gemini_request", run_id, category, attempt=attempt)
                 status_code = None
                 retry_after = 0.0
             except ValueError:
@@ -310,9 +352,12 @@ class GeminiExtractor:
                     "Gemini retry is deferred by the provider cooldown.",
                     retryable=True,
                     status_code=status_code,
+                    retry_delay=retry_after,
+                    category=category,
                 )
         raise GeminiExtractionError(
             f"Gemini request failed after {_MAX_ATTEMPTS} attempts.",
             retryable=True,
             status_code=status_code,
+            category=category,
         )

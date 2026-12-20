@@ -2,6 +2,7 @@
 
 import json
 import os
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import subprocess
 import sys
@@ -18,12 +19,14 @@ import app.real_email_service as processing
 import app.sync_service as sync_module
 import httpx2
 from app.gemini_extractor import GeminiExtractor
+from app.extraction_retry import provider_on_cooldown
 from app.models import EmailStatus, ProcessingLog, User
 from app.outlook_mailbox import MessageLocation
 from app.preprocessing_service import PreprocessingService
 from app.real_email_gate import RealEmailExtractionDisabled, real_email_extraction_enabled
 from app.sync_service import SyncService
 from test_preprocessing_integration import database_context, get_email, make_message, persist_message
+from test_gemini_extractor import api_error
 
 
 @pytest.fixture
@@ -69,6 +72,24 @@ def store_pending(context, **overrides):
     persist_message(context, make_message(**overrides))
     PreprocessingService.preprocess_user(context[1])
     return get_email(context, overrides.get("message_id", "synthetic-message"))
+
+
+def test_provider_retry_after_is_persisted_beyond_the_minimum_cooldown(active_db):
+    instant = datetime(2026, 12, 14, 9, tzinfo=timezone.utc)
+    sessions, account = active_db
+    email = store_pending(active_db)
+    transport = Mock(side_effect=api_error(503, "1800"))
+    service = processing.RealEmailExtractionService(
+        GeminiExtractor(transport, pause_seconds=0, sleep=lambda _: None),
+        active_mailbox(), clock=lambda: instant,
+    )
+    outcome, = collect(service, account)
+    assert outcome["outcome"] == "temporary_failure"
+    transport.assert_called_once()
+    with sessions() as session:
+        entry = session.scalar(select(ProcessingLog).where(ProcessingLog.email_id == email.id))
+        assert entry.retry_not_before == (instant + timedelta(minutes=30)).replace(tzinfo=None)
+        assert provider_on_cooldown(session, account, instant + timedelta(minutes=29))
 
 
 def mock_graph(monkeypatch, context, *, initial=False, messages=None):

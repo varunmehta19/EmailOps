@@ -2,7 +2,6 @@
 """Microsoft authentication with encrypted persistent token caching."""
 
 import os
-from pathlib import Path
 
 import msal
 from dotenv import load_dotenv
@@ -11,34 +10,36 @@ from msal_extensions import (
     PersistedTokenCache,
 )
 
+from app.local_paths import local_app_directory
+
 load_dotenv()
 
 MICROSOFT_SCOPES = ["Mail.Read", "User.Read"]
 
 
+class OutlookReauthenticationRequired(RuntimeError):
+    """Existing credentials cannot authorize Outlook access."""
+
+
 class MicrosoftAuth:
     """Authenticate Microsoft users and manage cached tokens."""
 
-    def __init__(self):
+    def __init__(
+        self, *, timeout: float | None = None, allow_interactive: bool = True,
+        expected_address: str | None = None,
+    ):
         self.client_id = os.getenv("MICROSOFT_CLIENT_ID")
         self.authority = os.getenv("MICROSOFT_AUTHORITY")
         self.scopes = MICROSOFT_SCOPES.copy()
+        self.allow_interactive = allow_interactive
+        self.expected_address = expected_address
 
         if not self.client_id or not self.authority:
             raise ValueError(
                 "Microsoft authentication configuration is missing."
             )
 
-        local_app_data = os.getenv("LOCALAPPDATA")
-
-        if not local_app_data:
-            raise RuntimeError(
-                "Windows local application data directory is missing."
-            )
-
-        self.cache_directory = (
-            Path(local_app_data) / "EmailOps"
-        )
+        self.cache_directory = local_app_directory()
         self.cache_directory.mkdir(
             parents=True,
             exist_ok=True,
@@ -60,6 +61,7 @@ class MicrosoftAuth:
             client_id=self.client_id,
             authority=self.authority,
             token_cache=self.token_cache,
+            timeout=timeout,
         )
 
     def get_access_token(self) -> str:
@@ -72,14 +74,21 @@ class MicrosoftAuth:
             raise RuntimeError(
                 "Multiple Microsoft accounts found in the token cache."
             )
+        if self.expected_address is not None and (
+            not accounts or (accounts[0].get("username") or "").casefold() != self.expected_address.casefold()
+        ):
+            raise RuntimeError("The cached Microsoft account changed.")
 
         if accounts:
-            result = self.client.acquire_token_silent(
-                scopes=self.scopes,
-                account=accounts[0],
-            )
+            result = self.client.acquire_token_silent_with_error(scopes=self.scopes, account=accounts[0])
 
         if not result or "access_token" not in result:
+            if not self.allow_interactive:
+                if isinstance(result, dict) and result.get("error") not in (
+                    None, "invalid_grant", "interaction_required", "login_required", "consent_required",
+                ):
+                    raise RuntimeError("Outlook authentication could not be completed.")
+                raise OutlookReauthenticationRequired("Outlook sign-in is required.")
             flow = self.client.initiate_device_flow(
                 scopes=self.scopes
             )

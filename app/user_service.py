@@ -12,9 +12,8 @@ class UserService:
     """Manage authenticated Microsoft user records."""
 
     @staticmethod
-    def get_or_create_user(profile: dict) -> User:
-        """Persist a Microsoft profile and return its user record."""
-
+    def profile_address(profile: dict) -> str:
+        """Return the validated address of the authenticated Graph profile."""
         ms_email = (
             profile.get("mail")
             or profile.get("userPrincipalName")
@@ -31,7 +30,12 @@ class UserService:
             raise ValueError(
                 "Microsoft profile contains an invalid email address."
             )
+        return ms_email
 
+    @staticmethod
+    def get_or_create_user(profile: dict) -> User:
+        """Persist a Microsoft profile and return its user record."""
+        ms_email = UserService.profile_address(profile)
         display_name = profile.get("displayName") or None
 
         with SessionLocal.begin() as session:

@@ -106,6 +106,8 @@ def _calendar_date(text: str, anchor: date | None) -> tuple[bool, date | None]:
 def resolve_deadline(phrase: str, anchor: date | None) -> tuple[bool, date | None]:
     """Return whether the wording is covered and its day, if established."""
     text = " ".join(phrase.casefold().strip(" \t.!?").split())
+    if text.startswith("by between "):
+        return True, None
     described = re.fullmatch(
         r"(?:the )?deadline(?: for [\w -]+)? is (.+)|"
         r"(?:the )?(.+?) deadline (?:stays in place|still applies)", text,
@@ -119,6 +121,10 @@ def resolve_deadline(phrase: str, anchor: date | None) -> tuple[bool, date | Non
     exclusive = text.startswith(("before ", "antes del "))
     text = re.sub(r"^(?:no later than|on or before|by|on|to|before) ", "", text)
     text = text.removesuffix(" deadline")
+    text = re.sub(r"\s+(?:eod|end of day)$", "", text)
+    is_range, bounds = resolve_deadline_range(text, anchor)
+    if is_range:
+        return True, bounds[1] if bounds else None
     offsets = {"today": 0, "today ends": 0, "eod": 0, "end of day": 0, "tomorrow": 1}
     offset = offsets.get(text)
     if text in _WEEKDAYS:
@@ -142,3 +148,44 @@ def resolve_deadline(phrase: str, anchor: date | None) -> tuple[bool, date | Non
         except OverflowError:
             day = None
     return recognized, day
+
+
+def _inherit_month(option: str, final_option: str) -> str:
+    match = _DAY_FIRST.fullmatch(final_option)
+    if re.fullmatch(r"\d{1,2}", option) and match and match[2] in _MONTHS:
+        return option + final_option[len(match[1]):]
+    return option
+
+
+def resolve_deadline_range(phrase: str, anchor: date | None) -> tuple[bool, tuple[date, date] | None]:
+    text = " ".join(phrase.casefold().strip(" \t.!?").split())
+    match = re.fullmatch(
+        r"(?:(?:from )?(.+?) (?:to|through) (.+)|between (.+?) and (.+)|(.+?)\s*[–—]\s*(.+))", text,
+    )
+    if not match:
+        return False, None
+    first, last = next((a, b) for a, b in zip(match.groups()[::2], match.groups()[1::2]) if a)
+    first_recognized, start = _calendar_date(_inherit_month(first, last), anchor)
+    last_recognized, end = _calendar_date(last, anchor)
+    return first_recognized and last_recognized, (start, end) if start and end and start <= end else None
+
+
+def resolve_deadline_alternatives(phrase: str, anchor: date | None) -> tuple[date, ...]:
+    """Resolve complete date options for one deadline when every option is clear."""
+    expression = " ".join(phrase.casefold().strip(" \t.!?").split())
+    expression = re.sub(r"^(?:the )?deadline(?: for [\w -]+)? is ", "", expression)
+    qualifier = re.match(r"(?:on or before|no later than|before|by|on) ", expression)
+    prefix = qualifier[0] if qualifier else ""
+    options = expression[len(prefix):].removeprefix("either ").split(" or ")
+    if len(options) < 2:
+        return ()
+
+    candidates = set()
+    for option in options:
+        if re.match(r"(?:on|by|before|after|until|not|no later than)\b", option):
+            return ()
+        _, day = resolve_deadline(prefix + _inherit_month(option, options[-1]), anchor)
+        if day is None:
+            return ()
+        candidates.add(day)
+    return tuple(sorted(candidates))

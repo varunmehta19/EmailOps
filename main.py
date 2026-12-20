@@ -5,10 +5,13 @@ import logging
 from collections import Counter
 from time import perf_counter
 
+from app.database import engine
+from app.database_lease import database_lease
 from app.preprocessing_service import PreprocessingService
 from app.real_email_gate import real_email_extraction_enabled
 from app.real_email_service import display_extraction, extraction_counts, run_real_email_extraction
 from app.sync_service import SyncService
+from app.sync_jobs import MAILBOX_LEASE
 
 
 logging.basicConfig(
@@ -53,6 +56,20 @@ def main() -> int:
         return 0
 
     if arguments.preprocess_only is not None:
+        return _run(arguments)
+    try:
+        with database_lease(engine, MAILBOX_LEASE) as lease:
+            if not lease:
+                logger.warning("A mailbox synchronization is already running.")
+                return 1
+            return _run(arguments, lease.require)
+    except Exception as error:
+        logger.error("Mailbox coordination failed (%s).", type(error).__name__)
+        return 1
+
+
+def _run(arguments, ensure_active=None) -> int:
+    if arguments.preprocess_only is not None:
         user_id = arguments.preprocess_only
         logger.info("Running local preprocessing for user ID: %d", user_id)
     else:
@@ -60,7 +77,7 @@ def main() -> int:
         try:
             started = perf_counter()
             sync_service = SyncService()
-            synced = sync_service.sync_inbox()
+            synced = sync_service.sync_inbox(ensure_active=ensure_active)
             user_id = synced["user_id"]
             logger.info("Outlook authentication and Graph sync succeeded (%s).", synced["sync_mode"])
             logger.info(
@@ -112,15 +129,20 @@ def main() -> int:
         outcomes: Counter[str] = Counter()
         tokens: Counter[str] = Counter()
         submitted = 0
+        persisted_tasks = 0
+        reconciled_tasks = 0
         provider_stop = None
         results = run_real_email_extraction(
             user_id, limit=arguments.extract_limit, include_history=arguments.include_history,
             email_id=arguments.email_id, capture_details=arguments.show_extraction_details,
             mailbox=sync_service.mailbox, deferred_ids=synced["deferred_ids"],
+            ensure_active=ensure_active,
         )
         for item in results:
             display_extraction(item, details=arguments.show_extraction_details)
             outcomes[item["outcome"]] += 1
+            persisted_tasks += item.get("persisted_tasks", 0)
+            reconciled_tasks += item.get("reconciled_tasks", 0)
             trace = item["trace"]
             attempts = trace.get("attempts", [])
             submitted += bool(attempts)
@@ -134,6 +156,8 @@ def main() -> int:
         logger.info("Submitted to Gemini: %d | Tasks found: %d | Successful empty: %d | Failed: %d",
                     submitted, outcomes["tasks_found"], outcomes["no_tasks"], failed)
         logger.info("Pre-request Outlook checks: %d deleted | %d deferred", deleted, deferred)
+        logger.info("Personal tasks persisted: %d | Existing tasks updated: %d",
+                    persisted_tasks, reconciled_tasks)
         logger.info("Remaining eligible: %d (%d pending, %d retryable) | Reported tokens: %s | Extraction seconds: %.3f",
                     remaining["eligible"], remaining["pending"], remaining["retryable"],
                     dict(tokens), perf_counter() - started)
