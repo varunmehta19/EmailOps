@@ -1,63 +1,24 @@
 """Expose the account's approved task interactions through the local API."""
 
-import re
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timezone
 from typing import Annotated
-from urllib.parse import parse_qsl, unquote, urlsplit
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 from pydantic import BaseModel
 from sqlalchemy import select
 
 from app.api_dependencies import ConnectedAccount, DatabaseSession
+from app.calendar_api import TaskCalendarState, task_calendar_states
 from app.models import Task, TaskPriority, TaskStatus
+from app.outlook_links import safe_outlook_link
 from app.real_email_gate import contains_application_secret
 from app.task_lifecycle import InvalidTaskTransition, TaskAction, TaskEdits, TaskNotFound, apply_task_action, edit_task
-from app.task_queries import TaskFilters, load_task_view, select_tasks
+from app.task_queries import TaskFilters, TaskView, load_task_view, select_tasks
 from app.task_timing import DeadlineStatus, TaskTiming, classify_task, ist_now
 
 
 router = APIRouter(prefix="/tasks")
 TaskId = Annotated[int, Path(gt=0)]
-_OUTLOOK_HOSTS = {
-    "outlook.live.com", "outlook.office.com", "outlook.office365.com", "outlook.cloud.microsoft",
-}
-_ITEM = re.compile(r"[A-Za-z0-9_+=/-]+")
-_DEEP_LINK = re.compile(r"/mail(?:/\d+)?/(?:id|deeplink/read)/([^/]+)/?")
-
-
-def safe_outlook_link(value: str | None) -> str | None:
-    if (
-        not value or len(value) > 4096 or "\\" in value
-        or any(character.isspace() or ord(character) < 32 for character in value)
-        or contains_application_secret(value)
-    ):
-        return None
-    try:
-        link = urlsplit(value)
-        if (
-            link.scheme != "https" or link.hostname not in _OUTLOOK_HOSTS or link.port not in (None, 443)
-            or link.username is not None or link.password is not None or link.fragment
-        ):
-            return None
-        pairs = parse_qsl(link.query, keep_blank_values=True, strict_parsing=True, max_num_fields=5)
-        options = {key.casefold(): field for key, field in pairs}
-        if len(pairs) != len(options) or options.get("ispopout", "1") not in ("0", "1"):
-            return None
-        if link.path.casefold().rstrip("/") == "/owa":
-            if (
-                set(options) <= {"itemid", "exvsurl", "viewmodel", "ispopout"}
-                and options.get("exvsurl", "1") in ("0", "1")
-                and options.get("viewmodel", "ReadMessageItem") == "ReadMessageItem"
-                and _ITEM.fullmatch(options.get("itemid", ""))
-            ):
-                return value
-        elif match := _DEEP_LINK.fullmatch(link.path):
-            if set(options) <= {"ispopout"} and _ITEM.fullmatch(unquote(match[1])):
-                return value
-    except ValueError:
-        return None
-    return None
 
 
 def _display(value: str | None) -> str | None:
@@ -83,6 +44,8 @@ class TaskCard(BaseModel):
     received_at: datetime
     outlook_link: str | None
     completed_at: datetime | None
+    calendar_state: TaskCalendarState | None = None
+    due_time: time | None = None
 
 
 class TaskDetails(TaskCard):
@@ -110,10 +73,11 @@ def task_card(task: Task, timing: TaskTiming) -> TaskCard:
         sender_name=sender_name, received_at=_utc(task.email.received_at),
         outlook_link=safe_outlook_link(task.email.web_link),
         completed_at=_utc(task.completed_at) if task.status == TaskStatus.DONE else None,
+        due_time=timing.due_time,
     )
 
 
-def _task_details(task: Task, today: date) -> TaskDetails:
+def _task_details(task: Task, today: datetime) -> TaskDetails:
     reasons = []
     evidence = []
     if task.needs_review and task.status == TaskStatus.PENDING:
@@ -138,11 +102,16 @@ def list_tasks(
     request: Request, account: ConnectedAccount, session: DatabaseSession,
     filters: Annotated[TaskFilters, Query()],
 ) -> TaskList:
-    today = ist_now(request.app.state.clock()).date()
+    instant = ist_now(request.app.state.clock())
     tasks = load_task_view(session, account.id, filters.view)
-    selected = select_tasks(tasks, filters, today)
+    selected = select_tasks(tasks, filters, instant)
+    cards = [task_card(task, timing) for task, timing in selected]
+    if filters.view == TaskView.PENDING:
+        states = task_calendar_states(session, account, selected, instant.date(), request.app.state.calendar_worker.active_task)
+        for card in cards:
+            card.calendar_state = states.get(card.id)
     return TaskList(
-        items=[task_card(task, timing) for task, timing in selected],
+        items=cards,
         total=len(tasks), matched=len(selected),
     )
 
@@ -154,7 +123,7 @@ def task_detail(
     task = session.scalar(select(Task).where(Task.id == task_id, Task.user_id == account.id))
     if task is None:
         raise HTTPException(404, "Task is unavailable.")
-    return _task_details(task, ist_now(request.app.state.clock()).date())
+    return _task_details(task, ist_now(request.app.state.clock()))
 
 
 @router.patch("/{task_id}")
@@ -168,7 +137,7 @@ def update_task(
         raise HTTPException(404, "Task is unavailable.") from None
     except InvalidTaskTransition as error:
         raise HTTPException(409, str(error)) from None
-    details = _task_details(task, ist_now(now).date())
+    details = _task_details(task, ist_now(now))
     session.commit()
     return details
 
@@ -185,6 +154,6 @@ def change_task(
         raise HTTPException(404, "Task is unavailable.") from None
     except InvalidTaskTransition as error:
         raise HTTPException(409, str(error)) from None
-    details = _task_details(task, ist_now(now).date())
+    details = _task_details(task, ist_now(now))
     session.commit()
     return details

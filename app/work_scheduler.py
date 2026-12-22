@@ -1,15 +1,16 @@
 """Schedule mailbox work and in-app reminders from the backend lifecycle."""
 
 from contextlib import ExitStack
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 import logging
-from threading import Lock
+from threading import Event, Lock
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api_dependencies import lookup_account
+from app.calendar_sync import WAKE_SECONDS
 from app.database_lease import LeaseLost, database_lease
 from app.extraction_retry import RETRY_INTERVAL, ready_retries
 from app.models import Task, TaskStatus
@@ -23,15 +24,18 @@ _LOG = logging.getLogger(__name__)
 
 
 class WorkScheduler:
-    def __init__(self, sessions, account_reader, jobs, clock, *, enable_extraction=real_email_extraction_enabled):
+    def __init__(self, sessions, account_reader, jobs, clock, *, enable_extraction=real_email_extraction_enabled,
+                 calendar=None):
         self.sessions = sessions
         self.account_reader = account_reader
         self.jobs = jobs
         self.clock = clock
         self.enable_extraction = enable_extraction
+        self.calendar = calendar
         self.scheduler = BackgroundScheduler(timezone=IST, job_defaults={"max_instances": 1, "coalesce": True})
         self._resources = ExitStack()
         self._lease_lock = Lock()
+        self._closing = Event()
         self._lease = None
         self._engine = None
         self._schedule = None
@@ -54,6 +58,8 @@ class WorkScheduler:
             self.scheduler.add_job(self._safe_refresh, "cron", hour=0, minute=0, id="rollover",
                                    misfire_grace_time=86400)
             self.scheduler.add_job(self._safe_tick, "interval", seconds=15, id="sync", misfire_grace_time=15)
+            if self.calendar is not None:
+                self._schedule_calendar_check()
             self._safe_refresh()
             self.scheduler.start()
         except Exception:
@@ -119,6 +125,38 @@ class WorkScheduler:
         except Exception as error:
             _LOG.warning("Background reminder check failed (%s).", type(error).__name__)
 
+    def _safe_calendar(self):
+        try:
+            if not self._owns_schedule() or not (address := self.account_reader()):
+                return
+            with database_lease(self._engine, "calendar") as lease:
+                if not lease:
+                    return
+
+                def guard():
+                    lease.require()
+                    if self._closing.is_set() or self.account_reader() != address:
+                        raise LeaseLost("Calendar mailbox changed.")
+
+                self.calendar.run(address, guard)
+        except LeaseLost:
+            pass
+        except Exception as error:
+            _LOG.warning("Background calendar check failed (%s).", type(error).__name__)
+
+    def _schedule_calendar_check(self):
+        self.scheduler.add_job(
+            self._calendar_check, "date", id="calendar", replace_existing=True,
+            run_date=datetime.now(timezone.utc) + timedelta(seconds=WAKE_SECONDS),
+        )
+
+    def _calendar_check(self):
+        try:
+            self._safe_calendar()
+        finally:
+            if not self._closing.is_set():
+                self._schedule_calendar_check()
+
     def refresh(self):
         address = self.account_reader()
         if address is None:
@@ -136,6 +174,7 @@ class WorkScheduler:
                 refresh_task_priority(task, today)
 
     def close(self):
+        self._closing.set()
         try:
             if self.scheduler.running:
                 self.scheduler.shutdown()

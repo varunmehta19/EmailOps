@@ -1,6 +1,6 @@
 """Exercise explicit same-thread changes and boundaries on disposable MySQL."""
 
-from datetime import date
+from datetime import date, time
 
 import pytest
 
@@ -39,6 +39,27 @@ def test_revise_grounded_deadline_and_still_save_independent_action(active_db):
     assert revised.llm_raw["due_date"] == "2026-12-18"
     assert revised.llm_raw["latest_reconciliation"]["email_id"] == reply.id
     assert [task.title for task in _rows(active_db, reply.id)] == ["Check the dashboard"]
+
+
+def test_timed_deadline_persists_and_manual_removal_survives_reprocessing(active_db):
+    source = _store(active_db, "Varun, send the report tomorrow at 5 PM.", conversationId="thread")
+    collect(_service([_task(_ACTION, "Varun", "tomorrow at 5 PM")]), source.user_id)
+    task, = _rows(active_db, source.id)
+    assert task.due_time == time(17)
+    _reply(active_db, "Send the report by 21st Dec. 26 at 6 PM instead.")
+    assert collect(_service([]), source.user_id)[0]["reconciled_tasks"] == 1
+    revised, = _rows(active_db, source.id)
+    assert (revised.id, revised.due_date, revised.due_time) == (task.id, date(2026, 12, 21), time(18))
+    with active_db[0].begin() as session:
+        edit_task(session, task.user_id, task.id, TaskEdits(due_time=None))
+        session.get(Email, source.id).status = EmailStatus.PENDING
+    collect(_service([_task(_ACTION, "Varun", "tomorrow at 5 PM")]), source.user_id)
+    _reply(active_db, "Send the report by 22 December 2026 at 7 PM instead.", message_id="new-timed",
+           receivedDateTime="2026-12-13T10:00:00Z")
+    assert collect(_service([]), source.user_id)[0]["reconciled_tasks"] == 0
+    preserved, = _rows(active_db, source.id)
+    assert preserved.id == task.id and preserved.due_date == date(2026, 12, 21)
+    assert preserved.due_time is None and preserved.due_date_locked
 
 
 def test_cancel_keeps_task_source_until_existing_purge_removes_it(active_db):

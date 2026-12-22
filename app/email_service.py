@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.mysql import insert
 from sqlalchemy.orm import Session
+from app.calendar_wake import wake_calendar
 
 from app.models import Email, EmailStatus, ProcessingLog, Reminder, Task
 
@@ -45,7 +46,9 @@ class EmailService:
         task_scope = (Task.user_id == email.user_id, Task.email_id == email.id)
         task_ids = select(Task.id).where(*task_scope)
         session.execute(delete(Reminder).where(Reminder.task_id.in_(task_ids)))
-        session.execute(delete(Task).where(*task_scope))
+        deleted_tasks = session.execute(delete(Task).where(*task_scope)).rowcount
+        if deleted_tasks:
+            wake_calendar(session, email.user_id)
         session.execute(delete(ProcessingLog).where(ProcessingLog.email_id == email.id))
         session.execute(delete(Email).where(Email.id == email.id, Email.user_id == email.user_id))
 

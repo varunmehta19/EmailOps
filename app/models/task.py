@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, time
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
@@ -20,6 +20,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    Time,
     and_,
     text,
 )
@@ -100,6 +101,7 @@ class Task(Base):
         Date,
         nullable=True,
     )
+    due_time: Mapped[time | None] = mapped_column(Time)
 
     notes: Mapped[str | None] = mapped_column(Text)
     deadline_alternatives: Mapped[list[str] | None] = mapped_column(

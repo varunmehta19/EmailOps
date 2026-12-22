@@ -1,10 +1,12 @@
 """Same-page settings and notification controls."""
 
 from datetime import date
+from html import escape
 import re
 import streamlit as st
 
-from app.dashboard_client import DashboardUnavailable, api_call, format_reminder_time
+from app.dashboard_cards import confirmation_buttons
+from app.dashboard_client import DashboardUnavailable, api_call, format_deadline_time, format_sync_time
 
 
 _BELL = "notifications_icon"
@@ -36,6 +38,7 @@ def _request_sign_out() -> None:
     # Remount the native popover closed before the separate dialog renders.
     st.session_state["settings_popover_generation"] = st.session_state.get("settings_popover_generation", 0) + 1
     st.session_state["sign_out_requested"] = True
+    st.session_state.pop("calendar_disable_requested", None)
 
 
 def _sign_out_footer() -> None:
@@ -44,12 +47,106 @@ def _sign_out_footer() -> None:
               on_click=_request_sign_out)
 
 
+def _save_calendar(enabled: bool) -> bool:
+    payload = {"enabled": enabled}
+    if not enabled:
+        payload["confirm_removal"] = True
+    try:
+        api_call("/calendar", "PATCH", json=payload)
+        return True
+    except DashboardUnavailable:
+        st.session_state["settings_error"] = "Calendar sync could not be updated."
+        return False
+
+
+def _change_calendar(widget: str) -> None:
+    if st.session_state[widget]:
+        if not _save_calendar(True):
+            st.session_state[widget] = False
+    else:
+        st.session_state[widget] = True
+        st.session_state["calendar_disable_requested"] = True
+
+
+def _confirm_calendar_disable() -> None:
+    with st.container(key="calendar_disable_confirmation", border=True):
+        st.markdown("**Turn off calendar sync?**")
+        cancelled, confirmed = confirmation_buttons("Turn Off and Remove Events", "calendar_disable")
+    if cancelled or (confirmed and _save_calendar(False)):
+        st.session_state.pop("calendar_disable_requested", None)
+        st.rerun()
+
+
+@st.fragment(run_every=2)
+def _calendar_authorization():
+    try:
+        status = api_call("/calendar/authorize")
+    except DashboardUnavailable:
+        st.caption("Microsoft authorization is unavailable.")
+        return
+    if status["state"] == "waiting":
+        st.link_button("Open Microsoft sign-in", status["verification_url"])
+        st.code(status["user_code"])
+    elif status["state"] in {"complete", "failed", "idle"}:
+        st.session_state.pop("calendar_authorizing", None)
+        st.session_state["calendar_auth_result"] = status["state"]
+        st.rerun()
+
+
+def _calendar_settings() -> None:
+    try:
+        calendar = api_call("/calendar")
+    except DashboardUnavailable:
+        st.caption("Outlook Calendar is unavailable.")
+        return
+    enabled = calendar["enabled"]
+    widget = "calendar_sync_picker"
+    if st.session_state.get(widget) != enabled:
+        st.session_state[widget] = enabled
+    label, control = st.columns([7, 1.4], gap="small", vertical_alignment="center")
+    label.markdown("**Calendar Sync**")
+    control.toggle("Calendar Sync", label_visibility="collapsed",
+                   key=widget, on_change=_change_calendar, args=(widget,))
+    if message := {
+        "authorization_required": "Calendar authorization required",
+        "unavailable": "Calendar unavailable",
+    }.get(calendar["connection"]):
+        label.caption(message)
+    _sync_stamp(calendar)
+    if enabled and st.session_state.get("calendar_disable_requested"):
+        _confirm_calendar_disable()
+    cleanup = calendar["cleanup"]
+    if cleanup != "none":
+        st.caption("Calendar event removal is pending." if cleanup == "pending"
+                   else "Some EmailOps calendar events could not yet be removed.")
+    result = st.session_state.pop("calendar_auth_result", None)
+    if result == "complete":
+        st.caption("Microsoft authorization completed. Calendar status updates after the next sync.")
+    elif result == "failed":
+        st.caption("Microsoft did not authorize Calendar access.")
+    if st.session_state.get("calendar_authorizing"):
+        _calendar_authorization()
+    elif calendar["connection"] == "authorization_required" and st.button("Authorize Calendar", key="authorize_calendar"):
+        try:
+            api_call("/calendar/authorize", "POST")
+            st.session_state["calendar_authorizing"] = True
+            st.rerun()
+        except DashboardUnavailable:
+            st.caption("Microsoft authorization could not start.")
+
+
+def _sync_stamp(status: dict) -> None:
+    st.html(f'<div class="eo-sync-time eo-settings-sync-time">{escape(format_sync_time(status.get("last_synced_at")))}</div>')
+
+
 def settings_panel(account: dict | None, settings: dict | None):
     generation = st.session_state.get("settings_popover_generation", 0)
     popover_key = f"settings_popover_{generation}"
     with st.container(key=_GEAR), st.popover(
         "Settings", icon=":material/settings:", key=popover_key, on_change="rerun",
-    ):
+    ) as popover:
+        if not popover.open:
+            st.session_state.pop("calendar_disable_requested", None)
         _panel_title("Settings", _GEAR, popover_key=popover_key)
         if account and account.get("email"):
             with st.container(border=True, key="connected_account"):
@@ -82,13 +179,15 @@ def settings_panel(account: dict | None, settings: dict | None):
         # A different persisted interval remounts the picker with that value.
         sync_minutes = settings.get("auto_sync_minutes", 5) or 0
         sync_widget = f"auto_sync_picker_{sync_minutes}"
+        st.markdown("**Email Sync**")
+        st.caption("Automatically checks Outlook for new emails.")
         st.selectbox(
-            "Automatic synchronization", _SYNC_OPTIONS,
+            "Email Sync interval", _SYNC_OPTIONS,
             index=_SYNC_OPTIONS.index(sync_minutes),
             format_func=lambda value: f"Every {value} minutes" if value else "Off",
             key=sync_widget, on_change=_save_setting, args=("auto_sync_minutes", sync_widget),
+            label_visibility="collapsed",
         )
-        st.caption("Automatically check Outlook for new emails.")
         st.divider()
         st.markdown("**Reminders**")
         for title, description, field in (
@@ -102,6 +201,9 @@ def settings_panel(account: dict | None, settings: dict | None):
                 widget, enabled = fields[field]
                 control.toggle(title, value=enabled, label_visibility="collapsed", key=widget, on_change=_save_setting,
                                args=(field, widget))
+        if popover.open:
+            st.divider()
+            _calendar_settings()
         st.divider()
         st.markdown("**Appearance**")
         st.segmented_control(
@@ -177,11 +279,10 @@ def notification_panel(notifications: dict | None, enabled: bool):
         expanded = st.session_state.get("all_alerts", False)
         with st.container(height=320 if expanded and len(items) > 3 else "content"):
             for item in (items if expanded else items[:3]):
-                time = format_reminder_time(item.get("remind_at"))
                 due = date.fromisoformat(item["deadline"]) if item.get("deadline") else None
                 details = " · ".join(filter(None, (
                     item["label"], f"{due.day} {due:%B %Y}" if due else None,
-                    time if item.get("remind_at") else None,
+                    format_deadline_time(item.get("due_time")),
                 )))
                 title = re.sub(r"([\\`*_\[\]()!<>])", r"\\\1", " ".join(item["task_title"].splitlines()))
                 kind = "read" if item["read"] else "unread"

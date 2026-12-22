@@ -15,6 +15,7 @@ from app.local_paths import local_app_directory
 load_dotenv()
 
 MICROSOFT_SCOPES = ["Mail.Read", "User.Read"]
+CALENDAR_SCOPE = "Calendars.ReadWrite"
 
 
 class OutlookReauthenticationRequired(RuntimeError):
@@ -26,11 +27,11 @@ class MicrosoftAuth:
 
     def __init__(
         self, *, timeout: float | None = None, allow_interactive: bool = True,
-        expected_address: str | None = None,
+        expected_address: str | None = None, scopes: list[str] | None = None,
     ):
         self.client_id = os.getenv("MICROSOFT_CLIENT_ID")
         self.authority = os.getenv("MICROSOFT_AUTHORITY")
-        self.scopes = MICROSOFT_SCOPES.copy()
+        self.scopes = list(MICROSOFT_SCOPES if scopes is None else scopes)
         self.allow_interactive = allow_interactive
         self.expected_address = expected_address
 
@@ -64,7 +65,7 @@ class MicrosoftAuth:
             timeout=timeout,
         )
 
-    def get_access_token(self) -> str:
+    def get_access_token(self, *, force_refresh: bool = False) -> str:
         """Acquire an access token silently or through device login."""
 
         accounts = self.client.get_accounts()
@@ -80,7 +81,8 @@ class MicrosoftAuth:
             raise RuntimeError("The cached Microsoft account changed.")
 
         if accounts:
-            result = self.client.acquire_token_silent_with_error(scopes=self.scopes, account=accounts[0])
+            options = {"force_refresh": True} if force_refresh else {}
+            result = self.client.acquire_token_silent_with_error(scopes=self.scopes, account=accounts[0], **options)
 
         if not result or "access_token" not in result:
             if not self.allow_interactive:

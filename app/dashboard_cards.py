@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 import streamlit as st
 
-from app.dashboard_client import DashboardUnavailable, api_call
+from app.dashboard_client import DashboardUnavailable, api_call, format_deadline_time
 
 
 _DATE_LABELS = {
@@ -24,8 +24,10 @@ def _date_label(day: date) -> str:
 
 def deadline_text(task: dict) -> str:
     if dates := task.get("deadlines"):
-        return " or ".join(_date_label(date.fromisoformat(value)) for value in dates)
-    return "Deadline unclear" if task.get("deadline_unclear") else "No Deadline"
+        day = " or ".join(_date_label(date.fromisoformat(value)) for value in dates)
+        clock = format_deadline_time(task.get("due_time"))
+        return f"{day} · {clock}" if clock else day
+    return "Deadline unclear" if task.get("deadline_unclear") else "Not specified"
 
 
 def _receipt(value: str | None) -> str:
@@ -47,11 +49,20 @@ def _change(key: int, action: str) -> None:
 
 @st.dialog("Are you sure you want to discard this task?")
 def _discard(key: int) -> None:
-    cancel, confirm = st.columns(2)
-    if cancel.button("Cancel", width="stretch"):
+    cancelled, confirmed = confirmation_buttons("Discard", "discard_dialog")
+    if cancelled:
         st.rerun()
-    if confirm.button("Discard", width="stretch", type="primary"):
+    if confirmed:
         _change(key, "discard")
+
+
+def confirmation_buttons(label: str, key: str) -> tuple[bool, bool]:
+    """Use the task discard dialog layout for destructive confirmations."""
+    cancel, confirm = st.columns(2)
+    return (
+        cancel.button("Cancel", key=f"{key}_cancel", width="stretch"),
+        confirm.button(label, key=f"{key}_confirm", width="stretch", type="primary"),
+    )
 
 
 def _start_edit(key: int, state: str) -> None:
@@ -68,10 +79,12 @@ def _edit(task: dict, state: str) -> None:
     original_days = task["deadlines"]
     original_priority = task["priority"] if task["priority_locked"] else "automatic"
     original_notes = task["notes"] or ""
+    original_time = task.get("due_time") or ""
     with st.form(f"{state}_form", enter_to_submit=False):
         title = st.text_input("Task title", value=task["title"], max_chars=255)
         notes = st.text_area("Notes", value=original_notes, max_chars=10000)
         deadline = st.date_input("Deadline", value=date.fromisoformat(original_days[0]) if original_days else None)
+        clock = st.text_input("Deadline time (IST)", value=original_time, placeholder="HH:MM", max_chars=8)
         priority = st.selectbox("Priority", _PRIORITIES, index=_PRIORITIES.index(original_priority), format_func=str.title)
         save, cancel = st.columns(2)
         submitted = save.form_submit_button("Save Changes", type="primary")
@@ -84,6 +97,10 @@ def _edit(task: dict, state: str) -> None:
     if not title.strip():
         st.warning("Enter a task title.")
         return
+    clock = clock.strip()
+    if clock and deadline is None and clock != original_time:
+        st.warning("Choose a deadline date for this time.")
+        return
     patch = {}
     if title.strip() != task["title"]:
         patch["title"] = title.strip()
@@ -91,6 +108,8 @@ def _edit(task: dict, state: str) -> None:
         patch["notes"] = notes.strip() or None
     if (deadline.isoformat() if deadline else None) != (original_days[0] if original_days else None):
         patch["deadlines"] = [deadline.isoformat()] if deadline else []
+    if deadline is not None and clock != original_time:
+        patch["due_time"] = clock or None
     if priority != original_priority:
         patch["priority"] = priority
     try:
@@ -172,8 +191,13 @@ def render_task_card(task: dict, scope: str) -> None:
         )
         st.html(
             f'<div class="eo-row"><span aria-hidden="true" class="eo-row-icon">calendar_today</span>'
-            f'{"" if active else "Deadline: "}{escape(deadline_text(task))}{badge}</div>'
+            f'<span>{"" if active else "Deadline: "}{escape(deadline_text(task))}</span>{badge}</div>'
         )
+        if calendar_state := {
+            "pending": "Calendar Sync Pending", "syncing": "Syncing to Calendar",
+            "synced": "Synced to Calendar", "unsuccessful": "Calendar Sync Failed",
+        }.get(task.get("calendar_state")):
+            st.caption(calendar_state)
         subject, toggle = st.columns([5, 2], vertical_alignment="center")
         source_title = task.get("subject") or "Subject unavailable"
         subject.html(

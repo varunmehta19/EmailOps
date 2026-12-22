@@ -4,17 +4,19 @@ import json
 import re
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, time
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from app.calendar_wake import wake_calendar
 
 from app.extraction_deadlines import (
-    local_received_date, resolve_deadline, resolve_deadline_alternatives, resolve_deadline_range,
+    local_received_date, received_in_ist, resolve_deadline, resolve_deadline_alternatives, resolve_deadline_range,
+    special_deadline,
 )
 from app.extraction_prompt import _read_recipients, build_extraction_prompt
 from app.extraction_schemas import TaskExtractionResult
-from app.extraction_validation import _messages, _UNITS
+from app.extraction_validation import _messages, _source_clauses
 from app.models import Email, Task, TaskStatus, User
 from app.task_persistence import _mailbox_aliases
 from app.task_timing import refresh_task_priority
@@ -38,6 +40,7 @@ class _Change:
     urgency: bool | None = None
     cancel: bool = False
     range_start: date | None = None
+    due_time: time | None = None
 
 
 def _action(value: str) -> str:
@@ -46,19 +49,24 @@ def _action(value: str) -> str:
 
 def _current_sentences(email: Email, anchor: date | None = None) -> list[str]:
     return [
-        sentence.strip().rstrip(".!")
+        sentence.rstrip(".!")
         for message in _messages(email.subject or "", email.body_clean or "", anchor)[1:]
         if message.current
-        for sentence in _UNITS.split(message.text)
-        if sentence.strip()
+        for _, sentence in _source_clauses(message.text)
+        if sentence
     ]
 
 
-def _directives(sentences: list[str], anchor: date | None) -> dict[str, list[_Change]]:
+def _directives(sentences: list[str], anchor: date | None, received: datetime | None) -> dict[str, list[_Change]]:
     directives: dict[str, list[_Change]] = defaultdict(list)
     for sentence in sentences:
         if match := _DEADLINE.fullmatch(sentence) or _INSTEAD.fullmatch(sentence):
             phrase = match["date"]
+            if special := special_deadline(phrase, phrase, received.date() if received else anchor, received):
+                day, clock, _ = special
+                if day is not None:
+                    directives[_action(match["action"])].append(_Change(sentence, deadlines=(day,), due_time=clock))
+                continue
             _, bounds = resolve_deadline_range(phrase, anchor)
             days = resolve_deadline_alternatives(phrase, anchor)
             if not days:
@@ -115,6 +123,8 @@ def _remove_restatements(tasks, sentences: list[str], repeated: set[str], possib
                 _action(task.owner or "") == _action(original.get("owner") or "")
                 and list(task.assessment.shared_owners) == original.get("shared_owners")
                 and (task.due_date.isoformat() if task.due_date else None) == original.get("due_date")
+                and (task.assessment.due_time.isoformat() if task.assessment.due_time is not None else None)
+                == original.get("due_time")
                 and [day.isoformat() for day in task.assessment.deadline_alternatives]
                 == original.get("deadline_alternatives")
                 and task.assessment.deadline_unclear == original.get("deadline_unclear")
@@ -136,9 +146,10 @@ def reconcile_tasks(
     if mailbox != sender and mailbox not in recipients:
         return result, 0
     context = build_extraction_prompt(email, timezone_name=email.user.timezone).email_context
-    anchor = local_received_date(json.loads(context))
+    context = json.loads(context)
+    anchor = local_received_date(context)
     sentences = _current_sentences(email, anchor)
-    directives = _directives(sentences, anchor)
+    directives = _directives(sentences, anchor, received_in_ist(context))
     repeated = {_action(match[1]) for sentence in sentences if (match := _REPEATED_REQUEST.fullmatch(sentence))}
     if not directives and not repeated:
         return result, 0
@@ -216,6 +227,7 @@ def reconcile_tasks(
             task.completed_at = None
         elif change.deadlines and not task.due_date_locked:
             task.due_date = change.deadlines[0]
+            task.due_time = change.due_time
             task.deadline_alternatives = (
                 [day.isoformat() for day in change.deadlines] if len(change.deadlines) > 1 else None
             )
@@ -239,4 +251,6 @@ def reconcile_tasks(
         task for task in result.tasks
         if _action(task.evidence.task) not in handled
     ]
+    if updated:
+        wake_calendar(session, email.user_id)
     return TaskExtractionResult(tasks=remaining), updated

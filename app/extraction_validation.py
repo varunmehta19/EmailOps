@@ -3,12 +3,13 @@
 import json
 import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, time
 from email.utils import parseaddr
 from unicodedata import normalize
 
 from app.extraction_deadlines import (
-    local_received_date, quoted_date, resolve_deadline, resolve_deadline_alternatives, resolve_deadline_range,
+    continues_written_date, local_received_date, quoted_date, quoted_timestamp, received_in_ist, resolve_deadline,
+    resolve_deadline_alternatives, resolve_deadline_range, special_deadline, written_year_suffix,
 )
 from app.extraction_ownership import (
     Ownership, list_request, ownership_explains_review, resolve_owner, scope_owner_clause,
@@ -21,7 +22,7 @@ _QUOTE_START = "[Quoted content]"
 _QUOTE_END = "[End quoted content]"
 _THREAD_HEADER = re.compile(r"(?im)^From:[^\n]*\nSent:[^\n]*\n(?:To|Subject):")
 _OTHER_QUOTE = re.compile(r"(?i)^\s*(?:>|On .+ wrote:|[- ]*(?:Original Message|Forwarded message)\b)")
-_UNITS = re.compile(r"(?<=[.!?;])\s+|\n+")
+_UNITS = re.compile(r"(?<![aApP]\.[mM]\.)(?<=[.!?;])\s+|\n+")
 _CANCELLED = re.compile(
     r"\[Struck-through content\]|\b(?:was cancelled|was canceled|"
     r"cancel the (?:earlier|previous)|disregard the (?:earlier|previous)|"
@@ -48,7 +49,7 @@ _WEEKDAY_PREFIX = re.compile(r"\b(?:by |on )?(?:Monday|Tuesday|Wednesday|Thursda
 _TIMED_DATE = re.compile(r"\b\d{1,2}:\d{2} [\w/ +:-]+ on (.+)$", re.I)
 _NO_DATE = re.compile(r"(?:no deadline|no due date|whenever you have time|when you (?:get|have) time)[.!]?", re.I)
 _LOW = re.compile(r"\b(?:low priority|no rush|not urgent|not a priority|no urgency|whenever you have time|when you (?:get|have) time|when convenient)\b", re.I)
-_HIGH = re.compile(r"\b(?:high priority|urgent(?:ly)?|asap|as soon as possible|immediately|right away|eod|blocking)\b", re.I)
+_HIGH = re.compile(r"\b(?:high priority|urgent(?:ly)?|asap|as soon as possible|immediately|without delay|right away|eod|blocking)\b", re.I)
 _STANDALONE_CUE = re.compile(r"^(?:this is |it is |there is |priority:\s*)?(?:high priority|urgent|low priority|no rush|not urgent)(?:[.!?]|\s+(?:as|because)\b|$)", re.I)
 _CONDITIONAL = re.compile(r"\b(?:if|unless|provided that|only when)\b", re.I)
 _LIST_CONDITION = re.compile(r"\b(?:once|subject to|depending on|pending approval)\b", re.I)
@@ -62,6 +63,7 @@ class _Message:
     anchor: date | None
     current: bool
     author: tuple[str, str] | None = None
+    received: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,24 +73,27 @@ class _Deadline:
     unclear: bool = False
     alternatives: tuple[date, ...] = ()
     range_start: date | None = None
+    due_time: time | None = None
+    evidence: str | None = None
 
 
-def _messages(subject: str, body: str, local: date | None) -> list[_Message]:
-    messages = [_Message(subject, local, True)]
+def _messages(subject: str, body: str, local: date | None, received: datetime | None = None) -> list[_Message]:
+    messages = [_Message(subject, local, True, received=received)]
     lines = body.splitlines()
     current = True
     anchor = local
+    stamp = received
     author = None
     chunk: list[str] = []
 
     def flush():
         if chunk:
-            messages.append(_Message("\n".join(chunk), anchor, current, author))
+            messages.append(_Message("\n".join(chunk), anchor, current, author, stamp))
             chunk.clear()
 
     # Keep an unmarked forward from borrowing the receiving message's date.
     if re.match(r"^\s*(?:fw|fwd):", subject, re.I) and _QUOTE_START not in body and not _THREAD_HEADER.search(body):
-        current, anchor = False, None
+        current, anchor, stamp = False, None, None
     depth = 0
     for index, line in enumerate(lines):
         marker = line.strip()
@@ -96,34 +101,44 @@ def _messages(subject: str, body: str, local: date | None) -> list[_Message]:
             flush()
             depth += 1 if marker == _QUOTE_START else -1
             current, anchor = depth == 0, local if depth == 0 else None
+            stamp = received if current else None
             author = None
         elif _THREAD_HEADER.match("\n".join(lines[index:index + 3])):
             flush()
-            current, anchor = False, None
+            current, anchor, stamp = False, None, None
             name, address = parseaddr(line.partition(":")[2])
             owner = name or address
             author = (owner, line) if "@" in address and owner and len(owner) <= 255 else None
             chunk.append(line)
         elif _OTHER_QUOTE.match(line):
             flush()
-            current, anchor, author = False, None, None
+            current, anchor, author, stamp = False, None, None, None
             chunk.append(line)
         elif not current and marker.casefold().startswith("sent:"):
             flush()
             anchor = quoted_date(marker)
+            stamp = quoted_timestamp(marker)
         else:
             chunk.append(line)
     flush()
     return messages
 
 
+def _source_clauses(text: str):
+    start = 0
+    for boundary in _UNITS.finditer(text):
+        if not continues_written_date(text, boundary.start()):
+            yield boundary.start(), text[start:boundary.start()].strip()
+            start = boundary.end()
+    yield len(text), text[start:].strip()
+
+
 def _source_clause(text: str, position: int) -> tuple[str, str]:
-    before = [boundary for boundary in _UNITS.finditer(text) if boundary.end() <= position]
-    after = _UNITS.search(text, position)
-    start = before[-1].end() if before else 0
-    stop = after.start() if after else len(text)
-    following = _UNITS.split(text[after.end():], maxsplit=1)[0] if after else ""
-    return text[start:stop].strip(), following.strip()
+    clauses = _source_clauses(text)
+    for stop, clause in clauses:
+        if stop >= position:
+            return clause, next(clauses, (0, ""))[1]
+    return "", ""
 
 
 def _task_source(task: ExtractedTask, messages: list[_Message]) -> tuple[_Message | None, str, str, str, int]:
@@ -146,12 +161,22 @@ def _date_for_task(
 ) -> _Deadline:
     """Identify a task's grounded effective date and any complete alternatives."""
     phrase = task.evidence.deadline
-    if not phrase:
-        return _Deadline()
     if message is None or _CANCELLED.search(clause):
-        return _Deadline(unclear=True)
+        return _Deadline(unclear=bool(phrase))
+    if not phrase:
+        context = clause
+        if _STANDALONE_CUE.match(following) and _LOW.search(following):
+            context += " " + following
+        special = special_deadline(_URL.sub("", context), None,
+                                   message.received.date() if message.received else message.anchor, message.received)
+        if special is None:
+            return _Deadline()
+        day, clock, quote = special
+        return _Deadline(day, established=day is not None, unclear=day is None,
+                         due_time=clock, evidence=quote or None)
     date_clause = clause
     anchor = message.anchor
+    received = message.received
     if phrase not in date_clause and message.current:
         detached = [following]
         if only_task and message is messages[0] and len(messages) == 2 and messages[1].current:
@@ -168,25 +193,35 @@ def _date_for_task(
             part, hit = history[0]
             date_clause, _ = _source_clause(part.text, hit.start())
             anchor = part.anchor
+            received = part.received
     if phrase not in date_clause or date_clause.count(phrase) != 1:
         return _Deadline(unclear=True)
     if _CANCELLED.search(date_clause):
         return _Deadline(unclear=True)
+    special = special_deadline(_URL.sub("", date_clause), phrase,
+                               received.date() if received else anchor, received)
+    if special is not None:
+        day, clock, quote = special
+        # A provider-supplied date without support still warrants review.
+        return _Deadline(day, established=day is not None, unclear=day is None and bool(quote or task.due_date),
+                         due_time=clock, evidence=quote or None)
     start = date_clause.index(phrase)
     end = start + len(phrase)
     before, after = date_clause[:start], date_clause[end:]
-    expression = phrase
+    year = written_year_suffix(phrase, after)
+    expression = phrase + year
+    after = after[len(year):]
     range_prefix = re.search(r"\b(from|between)\s+$", before, re.I)
     range_suffix = re.match(r"\s+(?:to|through|[–—]|and)\s+.+$", after, re.I)
     if range_prefix and range_suffix:
-        expression = range_prefix[0] + phrase + range_suffix[0]
+        expression = range_prefix[0] + expression + range_suffix[0]
         before = before[:range_prefix.start()]
         after = ""
     elif range_prefix and re.search(r"\s+(?:to|through|and)\s+", phrase, re.I):
-        expression = range_prefix[0] + phrase
+        expression = range_prefix[0] + expression
         before = before[:range_prefix.start()]
-    elif range_suffix and resolve_deadline(phrase + range_suffix[0], anchor)[0]:
-        expression = phrase + range_suffix[0]
+    elif range_suffix and resolve_deadline(expression + range_suffix[0], anchor)[0]:
+        expression += range_suffix[0]
         after = ""
     elif re.match(r"\s+(?:through|[–—])\s+", after, re.I) or (
         range_prefix and re.match(r"\s+(?:to|and)\b", after, re.I)
@@ -196,7 +231,7 @@ def _date_for_task(
     if re.search(r"\bby\s+$", before, re.I) and expression.casefold().startswith("between "):
         return _Deadline(unclear=True)
     if weekday := _WEEKDAY_PREFIX.search(before):
-        expression = weekday[0] + phrase
+        expression = weekday[0] + expression
         before = before[:weekday.start()]
     end_marker = re.match(r"\s+(?P<cue>eod|end of day|ends)\b", after, re.I)
     if end_marker and (phrase.casefold() == "today" or end_marker["cue"].casefold() != "ends"):
@@ -333,7 +368,7 @@ def validate_extraction(
     source = (subject, body)
     metadata = (*identity, *recipients)
     current_day = local_received_date(email)
-    messages = _messages(subject, body, current_day)
+    messages = _messages(subject, body, current_day, received_in_ist(email))
     tasks = []
     for task in result.tasks:
         evidence = task.evidence
@@ -366,7 +401,7 @@ def validate_extraction(
         high_cues, low_cue = _priority_cues(clause, following)
         priority, cue, priority_review = _priority_for_task(
             high_cues, low_cue, deadline.day if deadline.established else None,
-            current_day, evidence.deadline,
+            current_day, evidence.deadline or deadline.evidence,
         )
         # Preserve an exact, task-local priority quote when it still supports the value.
         if (priority == task.priority and cue and evidence.priority and cue in evidence.priority
@@ -418,7 +453,8 @@ def validate_extraction(
             "owner": owner,
             "due_date": deadline.day,
             "priority": priority,
-            "evidence": evidence.model_copy(update={"task": grounded_action, "owner": owner_quote, "priority": cue}),
+            "evidence": evidence.model_copy(update={"task": grounded_action, "owner": owner_quote, "priority": cue,
+                                                    "deadline": deadline.evidence or evidence.deadline}),
             "requires_review": (
                 model_review or unsupported or deadline.unclear or priority_review
                 or (task.priority != "normal" and cue is None)
@@ -427,6 +463,7 @@ def validate_extraction(
         }).with_assessment(TaskAssessment(
             deadline_alternatives=deadline.alternatives,
             deadline_range_start=deadline.range_start,
+            due_time=deadline.due_time,
             deadline_unclear=deadline.unclear,
             explicit_urgency=any(value.casefold() != "eod" for value in high_cues),
             explicit_non_urgency=low_cue is not None,

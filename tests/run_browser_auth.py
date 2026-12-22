@@ -117,7 +117,7 @@ def _runtime_acceptance(playwright, profile, route, token, restart_ui, restart_b
         assert initial["auto_sync_minutes"] == 5
         assert initial["deadline_reminders_enabled"] and initial["overdue_reminders_enabled"]
         page.get_by_test_id("stPopoverButton").filter(has_text="Settings").click()
-        sync = page.get_by_role("combobox", name="Automatic synchronization")
+        sync = page.get_by_role("combobox", name="Email Sync interval")
         expect(sync).to_have_value("Every 5 minutes")
         assert settings(headers) == initial
         sync.click()
@@ -165,7 +165,7 @@ def _runtime_acceptance(playwright, profile, route, token, restart_ui, restart_b
         expect(page.get_by_role("heading", name="Dashboard")).to_be_visible(timeout=15000)
         assert settings(session_headers(context))["auto_sync_minutes"] == 10
         page.get_by_test_id("stPopoverButton").filter(has_text="Settings", visible=True).click()
-        sync = page.get_by_role("combobox", name="Automatic synchronization")
+        sync = page.get_by_role("combobox", name="Email Sync interval")
         expect(sync).to_have_value("Every 10 minutes")
         sync.click()
         page.get_by_role("option", name="Off", exact=True).click()

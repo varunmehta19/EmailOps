@@ -1,13 +1,15 @@
 """Apply account-scoped lifecycle actions and edits to personal tasks."""
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timezone
 from enum import StrEnum
+import re
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, StringConstraints, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.calendar_wake import wake_calendar
 from app.extraction_schemas import DatabaseText
 from app.models import Task, TaskPriority, TaskStatus, User
 from app.task_timing import ist_now, refresh_task_priority
@@ -38,7 +40,19 @@ class TaskEdits(BaseModel):
     title: DatabaseText | None = None
     notes: Annotated[str, StringConstraints(strip_whitespace=True, max_length=10000)] | None = None
     deadlines: list[date] | None = None
+    due_time: time | None = None
     priority: Literal["automatic", "high", "normal", "low"] | None = None
+
+    @field_validator("due_time", mode="before")
+    @classmethod
+    def require_ist_clock_time(cls, value):
+        if value is None:
+            return None
+        if isinstance(value, str) and re.fullmatch(r"\d{2}:\d{2}(?::\d{2})?", value):
+            return time.fromisoformat(value)
+        if isinstance(value, time) and value.tzinfo is None and not value.microsecond:
+            return value
+        raise ValueError("Use an IST time in HH:MM or HH:MM:SS format.")
 
     @field_validator("title", "priority")
     @classmethod
@@ -96,6 +110,8 @@ def apply_task_action(
         if not task.needs_review:
             task.needs_review = True
             task.review_reasons = ["You marked this task for review."]
+            if task.due_date is not None:
+                wake_calendar(session, account_id)
         return task
     if action == TaskAction.CONFIRM:
         if task.status != TaskStatus.PENDING:
@@ -106,6 +122,8 @@ def apply_task_action(
             task.owner = user.ms_email
             task.needs_review = False
             refresh_task_priority(task, today)
+            if task.due_date is not None:
+                wake_calendar(session, account_id)
         return task
 
     previous, target = _TRANSITIONS[action]
@@ -123,6 +141,8 @@ def apply_task_action(
     )
     if target == TaskStatus.PENDING:
         refresh_task_priority(task, today)
+    if task.due_date is not None and not task.needs_review:
+        wake_calendar(session, account_id)
     return task
 
 
@@ -134,6 +154,12 @@ def edit_task(
         raise InvalidTaskTransition("Only open tasks can be edited.")
     today = ist_now(now).date()
     fields = edits.model_fields_set
+    had_date = task.due_date is not None
+    if edits.due_time is not None:
+        one_date = (len(edits.deadlines or ()) == 1 if "deadlines" in fields
+                    else had_date and not task.deadline_alternatives and not task.deadline_unclear)
+        if not one_date:
+            raise InvalidTaskTransition("A deadline time requires one confirmed date.")
     if "title" in fields:
         task.title = edits.title
     if "notes" in fields:
@@ -144,9 +170,16 @@ def edit_task(
         task.deadline_alternatives = [day.isoformat() for day in days] if len(days) > 1 else None
         task.deadline_unclear = False
         task.due_date_locked = True
+        if len(days) != 1:
+            task.due_time = None
+    if "due_time" in fields:
+        task.due_time = edits.due_time
+        task.due_date_locked = True
     if "priority" in fields:
         task.priority_locked = edits.priority != "automatic"
         if task.priority_locked:
             task.priority = TaskPriority(edits.priority)
     refresh_task_priority(task, today)
+    if fields and not task.needs_review and (had_date or task.due_date is not None):
+        wake_calendar(session, account_id)
     return task

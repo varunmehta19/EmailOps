@@ -77,6 +77,28 @@ def test_sync_time_is_ist_twelve_hour_and_missing_time_is_honest():
     assert client.format_sync_time("2026-12-14T13:30:00") == "Sync time unavailable"
 
 
+def test_only_confirmed_rate_limits_are_labelled_as_such():
+    status = {"failed_stage": "extraction", "rate_limited": True, "retry_not_before": "2026-12-22T06:25:00Z"}
+    assert client.sync_failure_message(status) == (
+        "Gemini rate limit reached. Eligible emails are still queued for extraction. Retry eligible from 22 Dec, 11:55 AM IST."
+    )
+    status["rate_limited"] = False
+    assert client.sync_failure_message(status).startswith("Sync did not finish during Gemini task extraction.")
+
+
+def test_calendar_status_refresh_waits_while_settings_is_open(monkeypatch):
+    import dashboard
+
+    state = {"settings_popover_0": False}
+    monkeypatch.setattr(dashboard, "st", SimpleNamespace(session_state=state))
+    assert not dashboard._calendar_view_changed("example", "before")
+    state["settings_popover_0"] = True
+    assert not dashboard._calendar_view_changed("example", "recovered")
+    state["settings_popover_0"] = False
+    assert dashboard._calendar_view_changed("example", "recovered")
+    assert not dashboard._calendar_view_changed("example", "recovered")
+
+
 def test_dashboard_visibly_handles_unavailable_backend(monkeypatch):
     requests = []
     def unavailable(*args, **kwargs):
@@ -158,6 +180,20 @@ def test_dashboard_attention_only_uses_the_backend_subset(monkeypatch):
     assert sum(button.key.startswith("metric_") for button in dashboard.button) == 6
     assert dashboard.button(key="attention_done_9").label == "Done"
     assert dashboard.button(key="attention_details_9").label == "Show task details"
+
+    dashboard.button(key="attention_details_9").click().run()
+    assert dashboard.button(key="attention_details_9").label == "Hide task details"
+    dashboard.run()
+    assert dashboard.button(key="attention_details_9").label == "Hide task details"
+
+    # Emulate arriving from a different Streamlit page in the same session.
+    dashboard.session_state["dashboard_page"] = "pending"
+    dashboard.session_state["pending_expanded_8"] = True
+    dashboard.session_state["all_alerts"] = True
+    dashboard.run()
+    assert dashboard.button(key="attention_details_9").label == "Show task details"
+    assert "pending_expanded_8" not in dashboard.session_state
+    assert dashboard.session_state["all_alerts"]
 
 
 def _filter_fixture():

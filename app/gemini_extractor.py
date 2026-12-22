@@ -252,7 +252,13 @@ class GeminiExtractor:
             not response.candidates
             or response.candidates[0].finish_reason != types.FinishReason.STOP
         ):
-            raise GeminiExtractionError("Gemini did not return a complete candidate.", invalid_response=True)
+            rejection = getattr(getattr(response, "prompt_feedback", None), "block_reason", None)
+            finish = response.candidates[0].finish_reason if response.candidates else None
+            terminal = bool(rejection) or finish not in (None, types.FinishReason.MAX_TOKENS)
+            raise GeminiExtractionError(
+                "Gemini did not return a complete candidate.", invalid_response=True,
+                category="nonretryable_response" if terminal else None,
+            )
         text = response.text
         if not text:
             raise GeminiExtractionError("Gemini returned no JSON content.", invalid_response=True)

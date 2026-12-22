@@ -58,7 +58,8 @@ def reconcile_reminders(
     session: Session, account_id: int, instant: datetime,
 ) -> tuple[date, list[ActiveReminder]]:
     """Keep at most one visible reminder per eligible task in the active batch."""
-    today = ist_now(instant).date()
+    local = ist_now(instant)
+    today = local.date()
     batch = reminder_batch(instant)
     stamp = instant.astimezone(timezone.utc).replace(tzinfo=None, microsecond=0)
     session.flush()
@@ -95,7 +96,8 @@ def reconcile_reminders(
     for task_id in tasks.keys() | existing.keys():
         task = tasks.get(task_id)
         row = existing.get(task_id)
-        notice = _notice(classify_task(task, today), today, range_start(task)) if task is not None else None
+        notice = _notice(classify_task(task, local if today == local.date() else today), today,
+                         range_start(task)) if task is not None else None
         if notice is None:
             if row is not None and not stale:
                 row.sent = False

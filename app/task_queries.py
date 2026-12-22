@@ -1,6 +1,6 @@
 """Select and sort account-owned task views with a common IST date."""
 
-from datetime import date
+from datetime import date, datetime, time
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -52,7 +52,7 @@ def load_task_view(session: Session, account_id: int, view: TaskView) -> list[Ta
 
 
 def select_tasks(
-    tasks: list[Task], filters: TaskFilters, today: date,
+    tasks: list[Task], filters: TaskFilters, today: date | datetime,
 ) -> list[tuple[Task, TaskTiming]]:
     search = filters.q.strip().casefold()
     matched = []
@@ -73,7 +73,7 @@ def select_tasks(
         task, timing = item
         title = task.title.casefold(), task.id
         priority = _PRIORITIES[timing.priority]
-        deadline = timing.effective_date is None, timing.effective_date or date.max
+        deadline = timing.effective_date is None, timing.effective_date or date.max, timing.due_time or time.max
         if filters.sort == TaskSort.TITLE:
             return title
         if filters.sort == TaskSort.PRIORITY:

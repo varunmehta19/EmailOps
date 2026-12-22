@@ -15,6 +15,9 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api_dependencies import DatabaseSession, lookup_account
+from app.auth import CALENDAR_SCOPE
+from app.calendar_api import router as calendar_router
+from app.calendar_sync import CalendarSync
 from app.database import SessionLocal, engine
 from app.dashboard_auth import (
     AUTH_ORIGIN, DASHBOARD_ORIGIN, PROVIDER_ORIGINS, BrowserLoginFlows, MicrosoftDashboardLogin,
@@ -50,6 +53,8 @@ def create_app(
     enable_scheduler: bool = False,
     dashboard_sessions=None,
     browser_login=None,
+    calendar_sign_in_factory=None,
+    calendar_sync=None,
 ) -> FastAPI:
     def verified_binding():
         binding = cached_account_binding()
@@ -62,6 +67,9 @@ def create_app(
     async def lifespan(application: FastAPI):
         application.state.token = (token_loader or (lambda: local_api_token(create=True)))()
         application.state.sign_in = sign_in_factory()
+        application.state.calendar_sign_in = (
+            calendar_sign_in_factory() if calendar_sign_in_factory is not None else LocalSignIn(scopes=[CALENDAR_SCOPE])
+        )
         application.state.dashboard_sessions = (
             dashboard_sessions if dashboard_sessions is not None
             else DashboardSessions(binding=verified_binding, clock=clock)
@@ -69,7 +77,13 @@ def create_app(
         application.state.authorized_dashboard_binding = application.state.dashboard_sessions.binding
         application.state.browser_login = BrowserLoginFlows(browser_login or MicrosoftDashboardLogin(), clock)
         application.state.sync_jobs = sync_factory()
-        scheduler = WorkScheduler(sessions, account_reader, application.state.sync_jobs, clock) if enable_scheduler else None
+        application.state.calendar_worker = (
+            calendar_sync if calendar_sync is not None else CalendarSync(sessions, clock, scheduled=True)
+        )
+        scheduler = WorkScheduler(
+            sessions, account_reader, application.state.sync_jobs, clock,
+            calendar=application.state.calendar_worker,
+        ) if enable_scheduler else None
         try:
             if scheduler is not None:
                 scheduler.start(engine)
@@ -79,6 +93,7 @@ def create_app(
                 scheduler.close()
             application.state.sync_jobs.close()
             application.state.sign_in.close()
+            application.state.calendar_sign_in.close()
             if sessions is SessionLocal:
                 engine.dispose()
 
@@ -92,6 +107,7 @@ def create_app(
     application.include_router(workspace_router)
     application.include_router(notification_router)
     application.include_router(auth_router)
+    application.include_router(calendar_router)
 
     @application.middleware("http")
     async def local_access(request: Request, call_next):

@@ -125,7 +125,7 @@
 .st-key-app_header { container-type: inline-size; margin-bottom: 1rem; }
 .st-key-app_header [data-testid="stHorizontalBlock"]:not(.st-key-header_sync *, .st-key-header_actions *) {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 15rem) 6.1rem;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 16.5rem) 6.1rem;
   gap: .55rem;
   align-items: start;
 }
@@ -187,7 +187,8 @@
 .eo-microsoft-mark i:nth-child(4) { background: #ffb900; }
 .st-key-sign_out button { justify-content: flex-start; }
 .st-key-sign_out button :is(p,span) { color: var(--eo-danger); }
-.eo-sync-time { color: var(--eo-muted); font-size: .84rem; line-height: 1.35; text-align: right; }
+.eo-sync-time { color: var(--eo-muted); font-size: .84rem; line-height: 1.35; text-align: right; white-space: nowrap; }
+.eo-settings-sync-time { text-align: start; }
 .eo-account-dot { display: inline-block; border-radius: 50%; background: var(--eo-green); width: .5rem; height: .5rem; }
 .stApp .st-key-sync_now button[data-testid], .stApp .st-key-sync_running button[data-testid] {
   border-radius: .55rem; color: white; background: var(--eo-action);
@@ -289,6 +290,29 @@ button[data-testid="stExpandSidebarButton"] {
 }
 [data-testid="stDialog"] button[data-testid^="stBaseButton-primary"] p { color: #fff !important; }
 [data-testid="stDialog"] button:focus-visible { outline: 2px solid var(--eo-blue); outline-offset: 2px; }
+.st-key-calendar_disable_confirmation button[data-testid^="stBaseButton-secondary"]:active {
+  background: var(--eo-edge) !important;
+}
+.st-key-calendar_disable_confirmation button[data-testid^="stBaseButton-primary"] p {
+  color: #fff !important; white-space: normal; text-align: center;
+}
+.st-key-calendar_disable_confirmation button[data-testid^="stBaseButton-secondary"] {
+  color: var(--eo-ink); background: var(--eo-surface); border-color: var(--eo-muted);
+}
+.st-key-calendar_disable_confirmation button[data-testid^="stBaseButton-secondary"]:hover {
+  background: var(--eo-side);
+}
+.st-key-calendar_disable_confirmation button:focus-visible {
+  outline: 2px solid var(--eo-blue); outline-offset: 2px;
+}
+:is(.st-key-dashboard_load_notice, .st-key-email_sync_notice) :is(
+  [data-testid="stAlertContainer"], [data-baseweb="notification"]
+) {
+  background: var(--eo-warn-bg); color: var(--eo-ink); border: 1px solid var(--eo-edge);
+}
+:is(.st-key-dashboard_load_notice, .st-key-email_sync_notice) [data-testid="stAlert"] :is(p, svg) {
+  color: var(--eo-ink) !important;
+}
 [data-testid="stAlert"] [data-baseweb="notification"] {
   color: var(--eo-ink); background: var(--eo-surface); border: 1px solid var(--eo-edge);
 }

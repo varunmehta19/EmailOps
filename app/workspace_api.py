@@ -6,12 +6,14 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, StrictBool, field_validator
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.api_dependencies import ConnectedAccount, DatabaseSession, cached_address, lookup_account
-from app.models import TaskPriority, User
+from app.calendar_api import task_calendar_states
+from app.models import CalendarSettings, TaskPriority, User
 from app.reminder_service import reconcile_reminders
 from app.sync_jobs import SyncBusy, SyncJobState
-from app.extraction_retry import provider_retry_at
+from app.extraction_retry import provider_retry_status
 from app.task_api import TaskCard, task_card
 from app.task_queries import TaskFilters, TaskView, load_task_view, select_tasks
 from app.task_timing import DeadlineStatus, ist_now
@@ -61,26 +63,44 @@ class SettingsChanges(BaseModel):
 class SyncStatus(SyncJobState):
     last_synced_at: datetime | None = None
     retry_not_before: datetime | None = None
+    rate_limited: bool = False
+    calendar_revision: str | None = None
 
 
-def _sync_status(session: DatabaseSession, address: str, job: SyncJobState) -> SyncStatus:
+def _sync_status(session: DatabaseSession, address: str, job: SyncJobState, active_calendar=None) -> SyncStatus:
     account = lookup_account(session, address)
     stamp = account.last_sync_at if account else None
     retry = None
-    if account and job.failed_stage == "extraction":
-        retry = provider_retry_at(session, account.id, datetime.now(timezone.utc))
+    rate_limited = False
+    if account and (job.failed_stage == "extraction" or job.state == "idle"):
+        retry, rate_limited = provider_retry_status(session, account.id, datetime.now(timezone.utc))
+    try:
+        calendar = session.get(CalendarSettings, account.id) if account else None
+    except SQLAlchemyError:
+        calendar = None
+    revision = None
+    if calendar is not None:
+        running = isinstance(active_calendar, tuple) and active_calendar[0] == account.id
+        revision = repr((calendar.enabled, calendar.change_version, calendar.connection, calendar.last_synced_at, running))
     return SyncStatus(
         **job.model_dump(), last_synced_at=stamp.replace(tzinfo=timezone.utc) if stamp else None,
         retry_not_before=retry,
+        rate_limited=rate_limited, calendar_revision=revision,
     )
 
 
 @router.get("/dashboard")
 def dashboard(request: Request, account: ConnectedAccount, session: DatabaseSession) -> DashboardSummary:
-    today = ist_now(request.app.state.clock()).date()
+    instant = ist_now(request.app.state.clock())
     pending = load_task_view(session, account.id, TaskView.PENDING)
-    items = select_tasks(pending, TaskFilters(), today)
+    items = select_tasks(pending, TaskFilters(), instant)
     review = load_task_view(session, account.id, TaskView.REVIEW)
+    attention = [(task, timing) for task, timing in items
+                 if timing.status in _ATTENTION or timing.priority == TaskPriority.HIGH]
+    cards = [task_card(task, timing) for task, timing in attention]
+    states = task_calendar_states(session, account, attention, instant.date(), request.app.state.calendar_worker.active_task)
+    for card in cards:
+        card.calendar_state = states.get(card.id)
     return DashboardSummary(
         pending=len(pending),
         due_today=sum(timing.status == DeadlineStatus.DUE_TODAY for _, timing in items),
@@ -88,8 +108,7 @@ def dashboard(request: Request, account: ConnectedAccount, session: DatabaseSess
         potentially_overdue=sum(timing.status == DeadlineStatus.POTENTIALLY_OVERDUE for _, timing in items),
         high_priority=sum(timing.priority == TaskPriority.HIGH for _, timing in items),
         needs_review=len(review),
-        attention=[task_card(task, timing) for task, timing in items
-                   if timing.status in _ATTENTION or timing.priority == TaskPriority.HIGH],
+        attention=cards,
     )
 
 
@@ -119,7 +138,8 @@ def change_settings(
 @router.get("/sync")
 def sync_status(request: Request, session: DatabaseSession) -> SyncStatus:
     address = cached_address(request)
-    return _sync_status(session, address, request.app.state.sync_jobs.snapshot(address))
+    return _sync_status(session, address, request.app.state.sync_jobs.snapshot(address),
+                        request.app.state.calendar_worker.active_task)
 
 
 @router.post("/sync", status_code=202)

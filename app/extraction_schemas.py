@@ -1,7 +1,7 @@
 """Pydantic schemas for structured email task extraction."""
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, time
 from typing import Annotated, Literal
 
 from pydantic import (
@@ -36,6 +36,7 @@ class TaskAssessment:
 
     deadline_alternatives: tuple[date, ...] = ()
     deadline_range_start: date | None = None
+    due_time: time | None = None
     deadline_unclear: bool = False
     explicit_urgency: bool = False
     explicit_non_urgency: bool = False

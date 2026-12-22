@@ -1,6 +1,6 @@
 """Local Streamlit dashboard for EmailOps."""
 
-from datetime import datetime
+from datetime import date, datetime, time
 from html import escape
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -68,7 +68,12 @@ def _controls(account: dict | None, preferences: dict | None, pending_page):
 def _header(account: dict | None):
     if not _load("/auth/session"):
         st.rerun()
-    today = datetime.now(_IST).date()
+    now = datetime.now(_IST)
+    today = now.date()
+    next_deadline = st.session_state.get("next_visible_deadline")
+    if next_deadline is not None and now > next_deadline:
+        st.session_state.pop("next_visible_deadline", None)
+        st.rerun()
     previous_day = st.session_state.get("dashboard_ist_date", today)
     st.session_state["dashboard_ist_date"] = today
     if today != previous_day:
@@ -87,6 +92,9 @@ def _header(account: dict | None):
         st.session_state["sync_marker"] = marker
         if previous and previous[0] == marker[0] and previous != marker and not active:
             st.rerun()
+        if state == "connected" and _calendar_view_changed(account["email"], sync.get("calendar_revision")):
+            if not st.session_state.get("rendering_dashboard"):
+                st.rerun()
 
     notifications = _load("/notifications") if state == "connected" else None
     notification_badge(notifications.get("unread", 0) if notifications else 0)
@@ -110,11 +118,27 @@ def _header(account: dict | None):
                 except DashboardUnavailable:
                     st.session_state["sync_error"] = "Sync could not start."
     if error := st.session_state.pop("sync_error", None):
-        st.warning(error)
-    if sync and sync["state"] in ("failed", "partial"):
+        _load_warning(error, key="email_sync_notice")
+    if sync and (sync["state"] in ("failed", "partial") or sync.get("rate_limited")):
         st.caption(sync_failure_message(sync))
     elif sync and sync["state"] == "busy":
-        st.caption("A mailbox synchronization is already running.")
+        st.caption("Email sync is already running.")
+
+
+def _calendar_view_changed(address: str, revision: str | None) -> bool:
+    marker = (address, revision)
+    previous = st.session_state.get("calendar_view_marker", marker)
+    popover = st.session_state.get("settings_popover_generation", 0)
+    if (st.session_state.get(f"settings_popover_{popover}") or st.session_state.get("notifications_icon")
+            or st.session_state.get("show_sign_out") or any("_edit_draft_" in key for key in st.session_state)):
+        return False
+    st.session_state["calendar_view_marker"] = marker
+    return previous[0] == address and previous != marker
+
+
+def _load_warning(message: str, *, key: str = "dashboard_load_notice") -> None:
+    with st.container(key=key):
+        st.warning(message)
 
 
 @st.fragment(run_every=2)
@@ -140,7 +164,19 @@ def _sign_in(reconnect: bool = False):
             st.warning("Outlook sign-in did not complete.")
 
 
+def _track_visible_deadline(tasks: list[dict]) -> None:
+    now = datetime.now(_IST)
+    times = []
+    for task in tasks:
+        if task.get("status") == "pending" and (clock := task.get("due_time")) and len(task["deadlines"]) == 1:
+            stamp = datetime.combine(date.fromisoformat(task["deadlines"][0]), time.fromisoformat(clock), _IST)
+            if stamp >= now:
+                times.append(stamp)
+    st.session_state["next_visible_deadline"] = min(times, default=None)
+
+
 def _show_dashboard(summary: dict, pages: dict) -> None:
+    _track_visible_deadline(summary["attention"])
     with st.container(key="dashboard_metrics"):
         columns = st.columns(6)
         for column, (key, label, target, deadline, priority) in zip(columns, _METRICS, strict=True):
@@ -158,11 +194,12 @@ def _show_dashboard(summary: dict, pages: dict) -> None:
 
 
 def _page(title: str, view: str, account: dict | None, pages: dict) -> None:
+    st.session_state.pop("next_visible_deadline", None)
     show_title = not account or account["state"] != "connected" or view in ("dashboard", "pending")
     if show_title:
         st.title(title, anchor=False)
     if account is None:
-        st.warning("The local EmailOps service is unavailable.")
+        _load_warning("The local EmailOps service is unavailable.")
         return
     if account["state"] == "conflict":
         st.warning("EmailOps could not identify a single Outlook account.")
@@ -179,7 +216,7 @@ def _page(title: str, view: str, account: dict | None, pages: dict) -> None:
     if view == "dashboard":
         summary = _load("/dashboard")
         if summary is None:
-            st.warning("The dashboard could not be loaded.")
+            _load_warning("The dashboard could not be loaded.")
         else:
             _show_dashboard(summary, pages)
         return
@@ -189,8 +226,9 @@ def _page(title: str, view: str, account: dict | None, pages: dict) -> None:
     if not show_title and (tasks is None or tasks["items"]):
         st.title(title, anchor=False)
     if tasks is None:
-        st.warning("The task list could not be loaded.")
+        _load_warning("The task list could not be loaded.")
         return
+    _track_visible_deadline(tasks["items"])
     if view == "pending":
         render_count_and_sort(tasks["matched"], tasks["total"])
     if not tasks["items"]:
@@ -239,12 +277,19 @@ def main() -> None:
     if st.session_state.get("dashboard_page") != current.url_path:
         if not _load("/auth/activity", method="POST"):
             st.rerun()
+        for key in tuple(st.session_state):
+            if "_expanded_" in key:
+                del st.session_state[key]
         st.session_state["dashboard_page"] = current.url_path
     with st.container(key="app_header"):
         brand, sync, actions = st.columns([3, 3, 1], gap="small")
         brand.html('<div class="eo-wordmark">EmailOps</div>')
         with sync:
-            _header(account)
+            st.session_state["rendering_dashboard"] = True
+            try:
+                _header(account)
+            finally:
+                st.session_state.pop("rendering_dashboard", None)
         with actions:
             _controls(account, settings, pages["pending"])
     current.run()

@@ -19,7 +19,7 @@ import app.real_email_service as processing
 import app.sync_service as sync_module
 import httpx2
 from app.gemini_extractor import GeminiExtractor
-from app.extraction_retry import provider_on_cooldown
+from app.extraction_retry import RETRY_INTERVAL, provider_on_cooldown, provider_retry_status, ready_retries
 from app.models import EmailStatus, ProcessingLog, User
 from app.outlook_mailbox import MessageLocation
 from app.preprocessing_service import PreprocessingService
@@ -326,6 +326,33 @@ def test_invalid_model_json_is_distinct_from_a_successful_empty_result(active_db
     assert repeated["outcome"] == "no_tasks"
 
 
+@pytest.mark.parametrize("recover", [True, False])
+def test_invalid_provider_output_has_one_delayed_automatic_retry(active_db, recover):
+    email = store_pending(active_db)
+    PreprocessingService.preprocess_user(email.user_id)
+    bad = provider_reply({"unexpected": []})
+    transport = Mock(side_effect=[bad, provider_reply({"tasks": []}) if recover else bad])
+    now = [datetime.now(timezone.utc).replace(microsecond=0)]
+    service = service_for(transport)
+    service.clock = lambda: now[0]
+    first, = collect(service, email.user_id, limit=1)
+    assert first["outcome"] == "invalid_response"
+    assert get_email(active_db).status == EmailStatus.FAILED
+    assert collect(service, email.user_id) == []
+    with active_db[0]() as session:
+        assert not ready_retries(session, email.user_id, now[0])
+        assert not provider_on_cooldown(session, email.user_id, now[0])
+    now[0] += RETRY_INTERVAL
+    with active_db[0]() as session:
+        assert ready_retries(session, email.user_id, now[0])
+    second, = collect(service, email.user_id, limit=1)
+    assert second["outcome"] == ("no_tasks" if recover else "invalid_response")
+    assert get_email(active_db).status == (EmailStatus.PROCESSED if recover else EmailStatus.FAILED)
+    now[0] += RETRY_INTERVAL
+    assert collect(service, email.user_id) == []
+    assert transport.call_count == 2
+
+
 @pytest.mark.parametrize("status", [429, 503])
 def test_provider_stop_preserves_later_work_and_next_normal_run_drains_it(active_db, status):
     for message_id in ("first", "second", "third"):
@@ -344,6 +371,9 @@ def test_provider_stop_preserves_later_work_and_next_normal_run_drains_it(active
     assert all(attempt["http_status"] == status for attempt in first_run[1]["trace"]["attempts"])
     assert processing.extraction_counts(active_db[1])["eligible"] == 2
     assert processing.extraction_counts(active_db[1])["retryable"] == 1
+    with active_db[0]() as session:
+        deadline, limited = provider_retry_status(session, active_db[1], datetime.now(timezone.utc))
+        assert deadline is not None and limited == (status == 429)
     assert get_email(active_db, "first").status == EmailStatus.PENDING
     assert [item["outcome"] for item in collect(service, active_db[1])] == ["no_tasks", "no_tasks"]
     assert collect(service, active_db[1]) == []

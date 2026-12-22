@@ -14,7 +14,7 @@ from sqlalchemy import case, func, select
 from app.database import SessionLocal
 from app.email_service import EmailService
 from app.extraction_prompt import _read_recipients
-from app.extraction_retry import retry_not_before
+from app.extraction_retry import retry_not_before, retryable_failure
 from app.gemini_extractor import GeminiExtractionError, GeminiExtractor
 from app.models import Email, EmailStatus, ProcessingLog, User
 from app.outlook_mailbox import OutlookMailbox
@@ -34,18 +34,15 @@ def _pending(user_id: int):
     )
 
 
-def _automatically_eligible():
-    last = select(ProcessingLog.status).where(ProcessingLog.email_id == Email.id).order_by(
-        ProcessingLog.id.desc(),
-    ).limit(1).scalar_subquery()
-    return (Email.status == EmailStatus.PENDING) | (last == "temporary_failure")
+def _automatically_eligible(instant: datetime):
+    return (Email.status == EmailStatus.PENDING) | retryable_failure(instant)
 
 
 def extraction_counts(user_id: int, inserted_ids: tuple[int, ...] = ()) -> dict[str, int]:
     """Count local records without creating a client or reading message text."""
     with SessionLocal() as session:
         pending = select(func.count()).select_from(Email).where(*_pending(user_id))
-        eligible = pending.where(_automatically_eligible())
+        eligible = pending.where(_automatically_eligible(datetime.now(timezone.utc)))
         fresh = pending.where(Email.status == EmailStatus.PENDING)
         return {
             "eligible": session.scalar(eligible),
@@ -82,7 +79,7 @@ class RealEmailExtractionService:
         if email_id is not None:
             query = query.where(Email.id == email_id)
         elif not include_history:
-            query = query.where(_automatically_eligible())
+            query = query.where(_automatically_eligible(self._now()))
         # Preserve priority across unrelated conversations, but process the
         # eligible messages within one conversation from original to latest.
         conversation = Email.conversation_id.collate("utf8mb4_bin")
@@ -103,7 +100,7 @@ class RealEmailExtractionService:
                     *_pending(user_id), mailbox_scope, Email.id == candidate_id,
                 )
                 if automatic:
-                    candidate = candidate.where(_automatically_eligible())
+                    candidate = candidate.where(_automatically_eligible(self._now()))
                 email = session.scalar(candidate.with_for_update(skip_locked=True))
                 if email is None:
                     continue
@@ -112,6 +109,9 @@ class RealEmailExtractionService:
             yield result
             if result["outcome"] == "temporary_failure":
                 break
+
+    def _now(self) -> datetime:
+        return self.clock() if self.clock is not None else datetime.now(timezone.utc)
 
     def _process_locked(self, session, email: Email, capture_details: bool, ensure_active=None) -> dict:
         started = perf_counter()
@@ -155,12 +155,13 @@ class RealEmailExtractionService:
             error = str(exc)
             if exc.invalid_response:
                 outcome = "invalid_response"
+                if exc.category != "nonretryable_response":
+                    next_retry = retry_not_before(self._now(), 0)
             elif exc.retryable or exc.status_code in {401, 403, 404}:
                 # Configuration/access failures can recover on a later run. Do
                 # not consume the rest of the mailbox against a blocked account.
                 outcome = "temporary_failure"
-                failure_time = self.clock() if self.clock is not None else datetime.now(timezone.utc)
-                next_retry = retry_not_before(failure_time, exc.retry_delay)
+                next_retry = retry_not_before(self._now(), exc.retry_delay)
             else:
                 outcome = "failed"
         else:

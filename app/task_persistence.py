@@ -11,6 +11,8 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.calendar_wake import wake_calendar
+from app.email_filter import is_calendar_message
 from app.extraction_prompt import _read_recipients
 from app.extraction_schemas import ExtractedTask, TaskExtractionResult
 from app.models import Email, EmailStatus, Task, TaskStatus, User
@@ -134,6 +136,7 @@ def persist_personal_tasks(
     email_identity = _email_identity(email)
     occurrences: Counter[str] = Counter()
     count = 0
+    eligible_added = False
     for extracted in result.tasks:
         reasons = _review_reasons(extracted, _key(mailbox_address), directed_to, aliases, mailbox.display_name)
         if reasons is None:
@@ -151,6 +154,7 @@ def persist_personal_tasks(
             deadline_range_start=(assessment.deadline_range_start.isoformat()
                                   if assessment.deadline_range_start else None),
             deadline_unclear=assessment.deadline_unclear,
+            due_time=assessment.due_time.isoformat() if assessment.due_time is not None else None,
             explicit_urgency=assessment.explicit_urgency,
             explicit_non_urgency=assessment.explicit_non_urgency,
             shared_owners=list(assessment.shared_owners),
@@ -167,6 +171,7 @@ def persist_personal_tasks(
             owner=extracted.owner or (mailbox.ms_email if not reasons else None),
             source="llm",
             due_date=extracted.due_date,
+            due_time=assessment.due_time,
             deadline_alternatives=original["deadline_alternatives"] or None,
             deadline_unclear=assessment.deadline_unclear,
             extracted_priority=extracted.priority,
@@ -179,6 +184,14 @@ def persist_personal_tasks(
             llm_raw=original,
         )
         refresh_task_priority(task, today)
-        count += _reserve_task(session, task)
+        if _reserve_task(session, task):
+            count += 1
+            eligible_added |= (
+                not reasons and task.due_date is not None and not task.deadline_unclear
+                and not task.deadline_alternatives and not is_calendar_message(email.graph_message_type)
+                and "calendar_message" not in (email.classification_flags or ())
+            )
         known_actions.add(source_action)
+    if eligible_added:
+        wake_calendar(session, email.user_id)
     return count

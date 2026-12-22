@@ -10,9 +10,11 @@ import subprocess
 import sys
 from threading import Event, Thread
 from time import monotonic, sleep
+from unittest.mock import Mock
 from uuid import uuid4
 
 import httpx
+from fastapi.responses import JSONResponse
 from playwright.sync_api import expect, sync_playwright
 from sqlalchemy import delete, select
 import uvicorn
@@ -26,11 +28,14 @@ from test_local_api import _BROWSER_TOKEN, create_app
 from app.auth import OutlookReauthenticationRequired
 from app.database import SessionLocal
 from app.local_account import SignInState
-from app.models import Email, ProcessingLog, Reminder, Task, User
+from app.models import CalendarSettings, Email, ProcessingLog, Reminder, Task, User
 from app.reminder_service import reconcile_reminders
 from app.task_timing import ist_now
 import app.real_email_service as extraction
 import app.sync_jobs as jobs
+
+
+dashboard_fault = Event()
 
 
 root = Path(__file__).resolve().parents[1]
@@ -161,6 +166,7 @@ def cleanup():
         session.execute(delete(ProcessingLog).where(ProcessingLog.email_id.in_(emails)))
         session.execute(delete(Task).where(Task.user_id == user.id))
         session.execute(delete(Email).where(Email.user_id == user.id))
+        session.execute(delete(CalendarSettings).where(CalendarSettings.user_id == user.id))
         session.delete(user)
 
 
@@ -258,6 +264,18 @@ def check_header_scrolling(page, header, title, appearance):
         scroll_space.evaluate("node => node.remove()")
 
 
+def check_details_reset(page, card, original_view, destination):
+    show = card.get_by_role("button", name="Show task details", exact=True)
+    hide = card.get_by_role("button", name="Hide task details", exact=True)
+    show.click()
+    expect(hide).to_be_visible()
+    page.get_by_role("link", name=destination, exact=True).click()
+    expect(page.get_by_role("heading", name=destination, exact=True)).to_be_visible(timeout=20000)
+    expect(card).to_have_count(0)
+    page.get_by_role("link", name=original_view, exact=True).click()
+    expect(show).to_be_visible(timeout=20000)
+
+
 def browser_checks(base):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
@@ -318,34 +336,40 @@ def browser_checks(base):
         search.fill("")
         search.press("Enter")
         page.get_by_text("Showing 3 of 3 tasks").wait_for()
+        expect(card.get_by_role("button", name="Hide task details", exact=True)).to_be_visible()
         titles = page.locator('[class*="st-key-taskcard_pending_"] h3')
-        expect(titles).to_have_text(["Send revised synthetic report", "File the checklist", "Review the brief"])
+        expect(titles).to_have_text(["Review the brief", "Send revised synthetic report", "File the checklist"])
+        urgent = page.locator('[class*="st-key-taskcard_pending_"]').filter(has_text="Review the brief")
+        expect(urgent.get_by_text("Due Today", exact=True)).to_be_visible()
         page.get_by_role("combobox", name="Sort tasks").click()
         page.get_by_role("option", name="Priority first").click()
-        expect(titles).to_have_text(["Send revised synthetic report", "Review the brief", "File the checklist"])
+        expect(titles).to_have_text(["Review the brief", "Send revised synthetic report", "File the checklist"])
         deadline_filter = page.locator(".st-key-task_filter_deadline")
         priority_filter = page.locator(".st-key-task_filter_priority")
         for deadline in ("Due Today", "Upcoming"):
             deadline_filter.get_by_role("button", name=deadline, exact=True).click()
-        expect(titles).to_have_text(["Send revised synthetic report", "File the checklist"])
+        expect(titles).to_have_text(["Review the brief", "Send revised synthetic report", "File the checklist"])
         page.keyboard.press("Escape")
         priority_filter.get_by_role("button", name="Normal", exact=True).click()
         expect(titles).to_have_text(["File the checklist"])
         page.keyboard.press("Escape")
         page.locator(".st-key-clear_task_filters button").click()
-        expect(titles).to_have_text(["Send revised synthetic report", "Review the brief", "File the checklist"])
+        expect(titles).to_have_text(["Review the brief", "Send revised synthetic report", "File the checklist"])
         page.get_by_role("link", name="Needs Review").click()
         expect(page.get_by_role("heading", name="Needs Review", exact=True)).to_have_css("font-size", "28px")
+        check_details_reset(page, page.locator('[class*="st-key-taskcard_review_"]').first, "Needs Review", "Dashboard")
         page.get_by_role("button", name="This is my task").click()
         page.get_by_text("No tasks here.").wait_for()
         page.get_by_role("link", name="My Tasks").click()
         review_card = page.locator('[class*="st-key-taskcard_pending_"]').filter(has_text="Archive the synthetic notes")
+        expect(review_card.get_by_text("Not specified", exact=True)).to_be_visible()
         review_card.get_by_role("button", name="Discard", exact=True).click()
         discard = page.get_by_role("dialog", name="Are you sure you want to discard this task?")
         discard.get_by_role("button", name="Discard", exact=True).click()
         expect(discard).to_have_count(0)
         page.get_by_role("link", name="Discarded").click()
         expect(page.get_by_role("heading", name="Discarded", exact=True)).to_have_css("font-size", "28px")
+        check_details_reset(page, page.locator('[class*="st-key-taskcard_discarded_"]').first, "Discarded", "Dashboard")
         page.get_by_role("button", name="Restore", exact=True).click()
         page.get_by_text("No tasks here.").wait_for()
         page.get_by_role("link", name="Dashboard").click()
@@ -362,9 +386,22 @@ def browser_checks(base):
         expect(bell).to_have_attribute("aria-expanded", "true")
         bell.click()
         expect(bell).to_have_attribute("aria-expanded", "false")
+        expect(page.get_by_role("dialog")).to_have_count(0)
+        with SessionLocal.begin() as session:
+            user = session.scalar(select(User).where(User.ms_email == address))
+            session.add(CalendarSettings(user_id=user.id, enabled=True, connection="connected",
+                                         last_synced_at=user.last_sync_at))
         for appearance, color in (("Light", "#f7f8fa"), ("Dark", "#141517")):
+            headings = page.get_by_test_id("stPopoverBody").locator("strong").filter(
+                has_text=re.compile(r"^(?:Email Sync|Reminders|Calendar Sync)$")
+            )
+            expect(gear).to_have_attribute("aria-expanded", "false")
             gear.click()
-            expect(gear).to_have_attribute("aria-expanded", "true")
+            expect(headings).to_have_text(["Email Sync", "Reminders", "Calendar Sync"])
+            expect(page.get_by_role("button", name="Authorize Calendar")).to_have_count(0)
+            expect(page.get_by_text("Calendar connected", exact=True)).to_have_count(0)
+            expect(page.get_by_text("Automatically checks Outlook for new emails.", exact=True)).to_be_visible()
+            expect(page.locator(".eo-settings-sync-time")).to_have_count(1)
             page.locator(".st-key-appearance_picker").get_by_text(appearance, exact=True).click()
             page.wait_for_function(
                 "color => getComputedStyle(document.documentElement).getPropertyValue('--eo-bg').trim() === color",
@@ -378,11 +415,45 @@ def browser_checks(base):
             expect(account_card.get_by_text("Outlook Connected", exact=True)).to_be_in_viewport()
             expect(account_card.get_by_test_id("stText")).to_have_text(address)
             expect(account_card.get_by_text("Connected Account", exact=True)).to_have_count(0)
+            calendar_toggle = page.locator(".st-key-calendar_sync_picker label")
+            calendar_toggle.click()
+            confirmation = page.locator(".st-key-calendar_disable_confirmation")
+            expect(gear).to_have_attribute("aria-expanded", "true")
+            expect(page.get_by_role("dialog")).to_have_count(1)
+            expect(confirmation.get_by_text("Turn off calendar sync?", exact=True)).to_be_visible()
+            expect(confirmation.get_by_role("button")).to_have_text(["Cancel", "Turn Off and Remove Events"])
+            cancel = confirmation.get_by_role("button", name="Cancel", exact=True)
+            confirm = confirmation.get_by_role("button", name="Turn Off and Remove Events", exact=True)
+            cancel.focus()
+            page.keyboard.press("Tab")
+            expect(confirm).to_be_focused()
+            expect(confirm).to_have_css("outline-width", "2px")
+            cancel.hover()
+            expect(cancel).to_have_css("color", "rgb(24, 33, 47)" if appearance == "Light" else "rgb(241, 243, 245)")
+            page.mouse.down()
+            expect(cancel).to_have_css("background-color",
+                                       "rgb(226, 229, 233)" if appearance == "Light" else "rgb(54, 57, 62)")
+            page.mouse.up()
+            expect(confirmation).to_have_count(0)
+            expect(gear).to_have_attribute("aria-expanded", "true")
+            expect(calendar_toggle).to_be_visible()
             # Allow the brief Streamlit redraw fade to finish before capturing.
             page.wait_for_timeout(500)
             page.screenshot(path=str(output), animations="disabled")
             page.locator("h1").first.click(position={"x": 15, "y": 15})
             expect(gear).to_have_attribute("aria-expanded", "false")
+            dashboard_fault.set()
+            try:
+                page.reload()
+                warning = page.locator(".st-key-dashboard_load_notice").get_by_text("The dashboard could not be loaded.")
+                expect(warning).to_be_visible()
+                expect(warning).to_have_css(
+                    "color", "rgb(24, 33, 47)" if appearance == "Light" else "rgb(241, 243, 245)",
+                )
+            finally:
+                dashboard_fault.clear()
+            page.reload()
+            expect(page.get_by_role("heading", name="Requires Attention", exact=True)).to_be_visible()
             sidebar = page.get_by_test_id("stSidebar")
             collapse = sidebar.get_by_test_id("stSidebarCollapseButton").locator("button")
             expand = page.locator('button[data-testid="stExpandSidebarButton"], [data-testid="stExpandSidebarButton"] button')
@@ -409,6 +480,14 @@ def browser_checks(base):
                 re.compile(r"Last synced: \d{2}/\d{2}/\d{2}, \d{1,2}:\d{2} (?:AM|PM) IST")
             )
             expect(header.get_by_text("Outlook Connected", exact=True).filter(visible=True)).to_have_count(0)
+            task_title = "Send revised synthetic report"
+            attention_card = page.locator('[class*="st-key-taskcard_attention_"]').filter(has_text=task_title)
+            check_details_reset(page, attention_card, "Dashboard", "My Tasks")
+            page.get_by_role("link", name="My Tasks", exact=True).click()
+            pending_card = page.locator('[class*="st-key-taskcard_pending_"]').filter(has_text=task_title)
+            check_details_reset(page, pending_card, "My Tasks", "Dashboard")
+            page.get_by_role("link", name="Dashboard", exact=True).click()
+            expect(attention_card).to_be_visible()
             page.screenshot(path=str(Path(os.environ["TEMP"]) / f"emailops-targeted-header-{appearance.lower()}.png"),
                             animations="disabled")
             for title in ("My Tasks", "Needs Review", "Completed", "Discarded", "Dashboard"):
@@ -443,6 +522,9 @@ def browser_checks(base):
                             animations="disabled")
             gear.click()
             expect(account_card.get_by_text("Outlook Connected", exact=True)).to_be_in_viewport()
+            for stamps in (header.locator(".eo-sync-time").filter(visible=True), page.locator(".eo-settings-sync-time")):
+                for stamp in stamps.all():
+                    assert stamp.evaluate("(el) => el.scrollWidth <= el.clientWidth + 1 && getComputedStyle(el).whiteSpace === 'nowrap'")
             page.wait_for_timeout(500)
             page.screenshot(path=str(Path(os.environ["TEMP"]) / f"emailops-targeted-settings-420-{appearance.lower()}.png"),
                             animations="disabled")
@@ -490,14 +572,14 @@ def browser_checks(base):
         add_notification_fixtures()
         page.wait_for_function("""() => {
             const button = document.querySelector('.st-key-notifications_icon button');
-            return button && getComputedStyle(button, '::after').content === '"4"';
+            return button && getComputedStyle(button, '::after').content === '"5"';
         }""")
         bell.click()
         expect(bell).to_have_attribute("aria-expanded", "true")
         latest = page.locator('[class*="st-key-read_alert_"] button:visible')
         expect(latest).to_have_count(3, timeout=12000)
         page.get_by_role("button", name="View all alerts").click()
-        expect(latest).to_have_count(4, timeout=12000)
+        expect(latest).to_have_count(5, timeout=12000)
         for color, background in (("dark", "#141517"), ("light", "#f7f8fa")):
             page.emulate_media(color_scheme=color)
             page.wait_for_function(
@@ -518,7 +600,7 @@ def browser_checks(base):
                             animations="disabled")
         expect(page.get_by_text("Send revised synthetic report", exact=True).last).to_be_visible()
         latest.first.click()
-        expect(latest).to_have_count(3, timeout=12000)
+        expect(latest).to_have_count(4, timeout=12000)
         alert = page.get_by_role("button", name="Synthetic alert 1", exact=False)
         alert.click()
         expect(page.get_by_role("heading", name="My Tasks")).to_be_visible()
@@ -538,6 +620,12 @@ def browser_checks(base):
         narrow = page.locator('[class*="st-key-taskcard_attention_"]').filter(has_text="Send revised synthetic report")
         expect(narrow.get_by_role("button", name="Edit", exact=True)).to_be_visible()
         expect(narrow.get_by_role("link", name="Outlook", exact=True)).to_be_visible()
+        narrow.get_by_role("button", name="Edit", exact=True).click()
+        narrow.get_by_role("textbox", name="Deadline time (IST)").fill("17:00")
+        narrow.get_by_role("button", name="Save Changes").click()
+        expect(narrow.get_by_text("5:00 PM", exact=False)).to_be_visible()
+        expect(narrow.get_by_text("5:00 PM IST", exact=False)).to_have_count(0)
+        assert narrow.locator(".eo-priority").bounding_box()["x"] > narrow.locator("h3").bounding_box()["x"]
         bounds = narrow.bounding_box()
         assert bounds["x"] + bounds["width"] <= 1001
         page.screenshot(path=str(Path(os.environ["TEMP"]) / "emailops-recovery-alerts-1000px.png"))
@@ -549,6 +637,7 @@ def browser_checks(base):
         page.get_by_role("link", name="Completed").click()
         expect(page.get_by_role("heading", name="Completed", exact=True)).to_have_css("font-size", "28px")
         completed = page.locator('[class*="st-key-taskcard_completed_"]').filter(has_text="Send revised synthetic report")
+        check_details_reset(page, completed, "Completed", "Dashboard")
         completed.get_by_role("button", name="Reopen", exact=True).click()
         page.get_by_text("No tasks here.").wait_for()
         revoked.set()
@@ -575,7 +664,15 @@ def main():
     application = create_app(
         account_reader=lambda: address if authenticated.is_set() else None,
         sign_in_factory=SyntheticSignIn, token_loader=lambda: token, enable_scheduler=True,
+        calendar_sync=Mock(),
     )
+
+    @application.middleware("http")
+    async def simulate_dashboard_load_error(request, call_next):
+        if dashboard_fault.is_set() and request.url.path == "/dashboard":
+            return JSONResponse({"detail": "Synthetic dashboard loading failure."}, status_code=503)
+        return await call_next(request)
+
     listener = socket.socket()
     listener.bind(("127.0.0.1", 0))
     api_port = listener.getsockname()[1]

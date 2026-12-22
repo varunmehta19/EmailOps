@@ -1,6 +1,6 @@
 """Server-side API client for the local Streamlit dashboard."""
 
-from datetime import datetime
+from datetime import datetime, time
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -62,6 +62,14 @@ def format_reminder_time(value: str | None) -> str:
     return f"{local.strftime('%I:%M %p').lstrip('0')} IST"
 
 
+def format_deadline_time(value: str | None) -> str:
+    if not value:
+        return ""
+    deadline = time.fromisoformat(value)
+    pattern = "%I:%M:%S %p" if deadline.second else "%I:%M %p"
+    return deadline.strftime(pattern).lstrip("0")
+
+
 def sync_failure_message(status: dict) -> str:
     stages = {
         "outlook": "Outlook message retrieval",
@@ -72,7 +80,10 @@ def sync_failure_message(status: dict) -> str:
         "coordination": "starting or coordinating sync",
     }
     stage = stages.get(status.get("failed_stage"))
-    message = f"Sync did not finish during {stage}." if stage else "The last sync did not finish all work."
+    if status.get("rate_limited"):
+        message = "Gemini rate limit reached. Eligible emails are still queued for extraction."
+    else:
+        message = f"Sync did not finish during {stage}." if stage else "The last sync did not finish all work."
     if retry := status.get("retry_not_before"):
         local = datetime.fromisoformat(retry).astimezone(ZoneInfo("Asia/Kolkata"))
         time = local.strftime("%I:%M %p").lstrip("0")

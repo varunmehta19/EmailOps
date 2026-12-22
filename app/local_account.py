@@ -94,8 +94,9 @@ class SignInState(BaseModel):
 
 
 class LocalSignIn:
-    def __init__(self, auth_factory=None):
+    def __init__(self, auth_factory=None, *, scopes=None):
         self._auth_factory = auth_factory
+        self._scopes = list(MICROSOFT_SCOPES if scopes is None else scopes)
         self._lock = Lock()
         self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="emailops-signin")
         self._state = SignInState()
@@ -128,7 +129,7 @@ class LocalSignIn:
                     os.environ["MICROSOFT_CLIENT_ID"], authority=os.environ["MICROSOFT_AUTHORITY"],
                     token_cache=staged, timeout=15,
                 )
-                scopes = MICROSOFT_SCOPES
+                scopes = self._scopes
             else:
                 auth = self._auth_factory()
                 client, scopes = auth.client, auth.scopes

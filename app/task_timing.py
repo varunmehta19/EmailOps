@@ -1,7 +1,7 @@
 """Calculate the shared IST deadline classification and automatic priority."""
 
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timezone
 from enum import StrEnum
 from zoneinfo import ZoneInfo
 
@@ -24,6 +24,7 @@ class TaskTiming:
     dates: tuple[date, ...]
     status: DeadlineStatus | None
     priority: TaskPriority
+    due_time: time | None = None
 
     @property
     def effective_date(self) -> date | None:
@@ -54,15 +55,21 @@ def _dates(task: Task) -> tuple[date, ...]:
     return tuple(sorted(dates))
 
 
-def classify_task(task: Task, today: date) -> TaskTiming:
+def classify_task(task: Task, today: date | datetime) -> TaskTiming:
+    local = ist_now(today) if isinstance(today, datetime) else None
+    if local is not None:
+        today = local.date()
     dates = _dates(task)
+    due_time = task.due_time if len(dates) == 1 and dates[0] == task.due_date else None
     priority = TaskPriority(task.priority or TaskPriority.NORMAL)
     if task.status != TaskStatus.PENDING:
-        return TaskTiming(dates, None, priority)
+        return TaskTiming(dates, None, priority, due_time)
 
     if not dates:
         status = DeadlineStatus.NO_DEADLINE
-    elif dates[-1] < today:
+    elif dates[-1] < today or (
+        due_time is not None and local is not None and local > datetime.combine(dates[0], due_time, IST)
+    ):
         status = DeadlineStatus.OVERDUE
     elif dates[0] < today:
         status = DeadlineStatus.POTENTIALLY_OVERDUE
@@ -78,7 +85,7 @@ def classify_task(task: Task, today: date) -> TaskTiming:
             priority = TaskPriority.LOW
         else:
             priority = TaskPriority.NORMAL
-    return TaskTiming(dates, status, priority)
+    return TaskTiming(dates, status, priority, due_time)
 
 
 def refresh_task_priority(task: Task, today: date) -> None:

@@ -1,6 +1,6 @@
 """Expose the active account's current in-app notification batch."""
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Request
@@ -27,6 +27,7 @@ class NotificationItem(BaseModel):
     task_title: str
     label: str
     deadline: date | None
+    due_time: time | None = None
     remind_at: datetime
     read: bool
 
@@ -47,6 +48,7 @@ def _view(batch: date, active: list[ActiveReminder], instant: datetime) -> Notif
             label=item.label,
             deadline=(range_start(item.task) if item.label == "Range Starts Tomorrow"
                       else classify_task(item.task, today).effective_date),
+            due_time=item.task.due_time if item.label != "Range Starts Tomorrow" else None,
             remind_at=item.reminder.remind_at.replace(tzinfo=timezone.utc),
             read=item.reminder.read_at is not None,
         )
