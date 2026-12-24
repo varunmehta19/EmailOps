@@ -1,173 +1,729 @@
 # EmailOps
 
-EmailOps is a local personal task manager for one Outlook account. It keeps email-derived tasks, their source messages, account settings, and in-app notifications in MySQL. The Windows CMD workflow and Streamlit dashboard share the same processing and privacy controls.
+EmailOps is an AI-powered personal task management system that extracts actionable tasks from Microsoft Outlook emails and organizes them into a centralized dashboard.
 
-Phase 2 and Phase 3 are closed and approved. The user completed Phase 3 manual acceptance on 20 December 2026. [Phase 3 handover](docs/PHASE_3_HANDOVER.md#formal-closure) · [Closure verification](docs/PHASE_3_VERIFICATION.md#formal-closure-verification) · [Phase 2 handover](docs/PHASE_2_HANDOVER.md)
+The system combines natural language processing using Google Gemini with Python-based validation, automated email synchronization, database management, deadline tracking, reminders, and Outlook Calendar integration.
 
-The [recovery plan](docs/PHASE_3_RECOVERY_PLAN.md) records the extraction corrections. The [final dashboard and authentication plan](docs/PHASE_3_FINAL_DASHBOARD_AUTH_PLAN.md) records the final acceptance requirements.
+## Project Overview
 
-## Architecture and current scope
+Important tasks, deadlines, and responsibilities are often scattered across multiple emails. Manually identifying and tracking these obligations can be time-consuming and may result in missed deadlines.
+
+EmailOps addresses this problem by analyzing incoming emails, identifying actionable responsibilities, and converting them into structured personal tasks that users can review, manage, and track.
+
+## Key Features
+
+### Microsoft Outlook Integration
+
+- Microsoft account authentication using OAuth 2.0.
+- Email retrieval through Microsoft Graph API.
+- Incremental email synchronization using delta queries.
+- Manual and automatic email synchronization.
+- Detection and reconciliation of updated and deleted emails.
+- Access to original Outlook messages.
+
+### Email Preprocessing
+
+- HTML-to-text conversion.
+- Email cleaning and classification.
+- Preservation of meaningful lists, links, tables, and conversation context.
+- Identification of automated messages, newsletters, and calendar messages.
+- Preparation of structured email context for AI-based extraction.
+
+### AI-Powered Task Extraction
+
+- Natural language understanding using Google Gemini.
+- Extraction of multiple tasks from a single email.
+- Identification of task ownership.
+- Personal and third-party responsibility classification.
+- Absolute and relative deadline recognition.
+- Deadline time and timezone handling.
+- Automatic priority classification.
+- Structured JSON responses.
+- Evidence-based validation using Python and Pydantic.
+- Detection of uncertain tasks requiring manual review.
+- Duplicate task prevention.
+- Reconciliation of updated responsibilities within email threads.
+
+### Task Management
+
+- Centralized task management dashboard.
+- Personal task organization.
+- Task editing and manual priority selection.
+- Search, filtering, and sorting.
+- Deadline and overdue tracking.
+- Task completion and dismissal.
+- Review and confirmation of uncertain tasks.
+- Preservation of original extraction evidence.
+
+### Reminders and Calendar Integration
+
+- Automatic deadline reminders.
+- Overdue task notifications.
+- Outlook Calendar integration.
+- Automatic creation and reconciliation of managed calendar events.
+- Support for date-only and timed deadlines.
+- Previous-day reminder scheduling.
+- Calendar event updates when associated tasks change.
+- Protection of unrelated Outlook Calendar events.
+
+### Dashboard and Settings
+
+- Interactive Streamlit dashboard.
+- Microsoft account sign-in and sign-out.
+- Dashboard metrics and task summaries.
+- Configurable automatic synchronization.
+- Notification management.
+- Calendar integration preferences.
+- Light and dark appearance settings.
+
+## System Architecture
+
+EmailOps follows a modular architecture that separates email retrieval, preprocessing, AI extraction, validation, database operations, backend services, and the user interface.
 
 ```mermaid
 flowchart TD
-    A["Outlook Inbox via Microsoft Graph"] --> B["Delta synchronization and MySQL raw email storage"]
-    B --> C["Local cleaning and classification"]
-    C --> D["MySQL cleaned email and classification flags"]
-    D --> E["Local context preparation"]
-    E --> R["Real-email setting and persisted mailbox check"]
-    F["Approved synthetic JSON fixture"] --> G["Case ID and SHA-256 safety gate"]
-    G --> H["Gemini structured response"]
-    R --> H
-    H --> I["Pydantic parsing and validation"]
-    I --> J["Local date, priority and evidence checks"]
-    J --> O["Personal tasks and processing outcome in one MySQL transaction"]
-    O --> P["Local FastAPI"]
-    P --> Q["Streamlit dashboard"]
-    S["APScheduler in the backend"] --> B
-    S --> N["Priority refresh and in-app reminders"]
-    N --> P
-    K["Saved results and local reference labels"] --> L["Offline evaluator"]
+    A[Microsoft Outlook] --> B[Microsoft Graph API]
+    B --> C[Email Synchronization]
+    C --> D[MySQL Email Storage]
+    D --> E[Email Cleaning and Classification]
+    E --> F[Email Context Preparation]
+    F --> G[Google Gemini API]
+    G --> H[Structured Task Extraction]
+    H --> I[Python and Pydantic Validation]
+    I --> J[Ownership and Deadline Resolution]
+    J --> K[Task Persistence and Reconciliation]
+    K --> L[MySQL Database]
+    L <--> M[FastAPI Backend]
+    M <--> N[Streamlit Dashboard]
+    O[Background Scheduler] --> C
+    O --> P[Reminder Service]
+    P --> L
+    O --> Q[Calendar Synchronization]
+    L --> Q
+    Q --> R[Microsoft Graph Calendar API]
+    R --> S[Outlook Calendar]
 ```
 
-- **Integrated Outlook workflow.** `main.py` synchronizes Outlook Inbox changes and preprocesses persisted emails. Microsoft Graph uses read-only mail and profile scopes. MySQL stores raw and cleaned bodies separately. The sync checkpoint prevents the next run from starting the same delta retrieval from scratch, and updated source fields invalidate outdated preprocessing.
-- **Local context preparation.** The cleaner preserves meaningful text and conversation history, including quoted content, visible link destinations, and image alternative text. Classification records signals such as automatic replies, newsletters, calendar messages, short bodies, and attachment status. Only reliably empty emails are skipped by preprocessing. Context preparation includes the subject, sender, To and CC, UTC and local receipt times, timezone, flags, and the full cleaned body. Attachment payloads stay outside the context.
-- **Task workflow.** When extraction is explicitly enabled, the CLI or backend selects eligible email for the authenticated mailbox. Validated personal actions, source links and processing outcomes persist together. Plausible actions with unclear ownership or task validity appear in Needs Review. The task manager keeps original extraction evidence and manual edits separately.
-- **Synthetic extraction workflow.** The existing fixture-ID entry point and its SHA-256 checks remain supported independently.
+## Technology Stack
 
-## Extraction behavior
-
-| Area | Current behavior |
+| Technology | Purpose |
 | --- | --- |
-| Model and prompt | `gemini-3.5-flash-lite` is the default. The repository extractor sends `EXTRACTION_SYSTEM_INSTRUCTION` from `app/extraction_prompt.py`. Configuration C is the selected prompt from the latest controlled experiment and was supplied by its separate runner. Gemini 3.8 Flash remains an evaluated alternative. |
-| Structured response | Gemini receives the JSON schema generated by the Pydantic `TaskExtractionResult` model. A result contains a `tasks` list. Each task has a title, nullable owner and calendar due date, priority, evidence, and a review flag. The evidence fields cover the task, owner, deadline and priority. A valid no-task result contains an empty list. |
-| Validation | Pydantic rejects malformed JSON, extra fields, invalid values, and missing support for a populated owner, date, or non-Normal priority. Python checks evidence against the source and retains review flags where details remain uncertain. |
-| Deadline resolution | Supported relative dates use the reliable timestamp of the message that supplies the deadline, including a dated quote when its anchor is established. Python also checks supported absolute dates and exclusive date-only cutoffs. Missing or conflicting anchors and ambiguous dates may leave the date unresolved for review. |
-| Safety gates | The synthetic loader resolves IDs inside `data/synthetic_emails/` and checks approved SHA-256 digests. The real-email route loads an eligible stored Outlook record scoped to the connected mailbox, checks for configured application secrets and common credential patterns, and checks the enablement setting before each attempt. Reference answers and evaluation labels stay local. |
-| Instructions and tools | Trusted system instructions are separate from untrusted email content. Automatic function calling is disabled and no external tools are supplied. The extractor does not follow links or execute actions mentioned in email. |
-| Reliability and logging | Defaults are seven seconds between request starts, a 30-second request timeout, and up to three attempts for eligible transient failures. The SDK makes one attempt per extractor attempt. The extractor honors `Retry-After` and defers cooldowns over 60 seconds. Invalid structured responses fail without retry. Logs record outcomes, IDs, and provider token counts while omitting email bodies, credentials, and raw Gemini error details. |
+| Python | Core application development and business logic |
+| Streamlit | Interactive frontend dashboard |
+| FastAPI | Backend REST API |
+| Uvicorn | ASGI application server |
+| MySQL | Relational database management |
+| SQLAlchemy | Object-relational mapping and database operations |
+| PyMySQL | MySQL database connectivity |
+| Alembic | Database schema migration management |
+| Google Gemini API | AI-powered task extraction |
+| Microsoft Graph API | Outlook email and calendar integration |
+| MSAL | Microsoft authentication and token management |
+| Pydantic | Structured data validation |
+| Beautiful Soup | HTML email parsing and cleaning |
+| APScheduler | Background job scheduling |
+| HTTPX | HTTP communication and API integration |
+| HTTPX2 | Additional HTTP transport support |
+| python-dotenv | Environment configuration management |
+| PyJWT | Authentication token validation |
+| Windows DPAPI | Local credential protection |
+| pytest | Automated software testing |
+| Git and GitHub | Version control and repository management |
 
-The experiment report `EmailOps_Simple_Email_Two_Model_Comparison.md` in Windows Downloads records the verbatim Configuration C prompt and generation settings.
+## Project Structure
 
-### Priority
+```text
+EmailOps/
+|
+|-- app/
+| |-- models/
+| |-- __init__.py
+| |-- api.py
+| |-- api_dependencies.py
+| |-- api_server.py
+| |-- auth.py
+| |-- calendar_api.py
+| |-- calendar_events.py
+| |-- calendar_graph.py
+| |-- calendar_sync.py
+| |-- calendar_wake.py
+| |-- cleaner.py
+| |-- dashboard.css
+| |-- dashboard_auth.py
+| |-- dashboard_cards.py
+| |-- dashboard_client.py
+| |-- dashboard_filters.py
+| |-- dashboard_login.py
+| |-- dashboard_panels.py
+| |-- dashboard_sessions.py
+| |-- database.py
+| |-- database_lease.py
+| |-- email_filter.py
+| |-- email_service.py
+| |-- extraction_deadlines.py
+| |-- extraction_evaluation.py
+| |-- extraction_ownership.py
+| |-- extraction_prompt.py
+| |-- extraction_retry.py
+| |-- extraction_schemas.py
+| |-- extraction_validation.py
+| |-- gemini_extractor.py
+| |-- graph_client.py
+| |-- local_account.py
+| |-- local_api_security.py
+| |-- local_paths.py
+| |-- notification_api.py
+| |-- outlook_links.py
+| |-- outlook_mailbox.py
+| |-- preprocessing_service.py
+| |-- real_email_gate.py
+| |-- real_email_service.py
+| |-- reminder_service.py
+| |-- sync_jobs.py
+| |-- sync_service.py
+| |-- synthetic_email_gate.py
+| |-- task_api.py
+| |-- task_lifecycle.py
+| |-- task_persistence.py
+| |-- task_queries.py
+| |-- task_reconciliation.py
+| |-- task_timing.py
+| |-- user_service.py
+| |-- work_scheduler.py
+| `-- workspace_api.py
+|
+|-- data/
+| `-- synthetic_emails/
+|
+|-- migrations/
+| |-- versions/
+| |-- env.py
+| |-- README
+| `-- script.py.mako
+|
+|-- tests/
+| |-- verification/
+| `-- Automated test files
+|
+|-- .streamlit/
+| `-- config.toml
+|
+|-- .env.example
+|-- .gitignore
+|-- alembic.ini
+|-- dashboard.py
+|-- main.py
+|-- requirements.txt
+`-- README.md
+```
 
-| Level | Rule |
+The structure above shows the principal application modules and supporting directories.
+
+### Module Description
+
+| Module | Responsibility |
 | --- | --- |
-| High | Explicit urgency or a reliably established overdue, same-day, or next-day deadline. An overdue or near deadline overrides explicit non-urgency. |
-| Normal | The default for standard tasks, including deadlines two or more days away and tasks with no deadline or urgency cue. |
-| Low | Explicit non-urgency with no overriding deadline or urgency. |
+| Authentication | Microsoft account authentication, token protection, and dashboard sessions |
+| Email Synchronization | Retrieval and reconciliation of Outlook messages |
+| Preprocessing | Email cleaning, classification, and context preparation |
+| Task Extraction | Gemini API communication and structured task generation |
+| Validation | Verification of extracted actions, ownership, deadlines, priority, and supporting evidence |
+| Task Management | Task persistence, editing, reconciliation, and lifecycle management |
+| Database | SQLAlchemy models, sessions, transactions, and database connectivity |
+| Backend API | Communication between application services and the dashboard |
+| Dashboard | User interface, task cards, filters, settings, and notifications |
+| Scheduler | Automated synchronization and background processing |
+| Reminder Service | Deadline and overdue notification management |
+| Calendar Integration | Creation and reconciliation of managed Outlook Calendar events |
+| Testing | Unit, integration, regression, concurrency, and browser verification |
 
-Original extraction priority uses the reliable email-local receipt date. Active task priority and deadline classifications use the current IST calendar date. An earlier valid alternative drives priority, sorting and reminder timing. A task becomes Potentially Overdue when its first option has passed and another option is still current or upcoming. Manual Priority locks remain in effect until Automatic is selected. An unclear deadline alone leaves a confirmed task active.
+## Application Workflow
 
-## Windows CMD workflows
+### 1. Authentication
 
-Run from the repository root using the existing `.venv`. Phase 3 was verified on Windows with Python 3.15.2 and MySQL 8.0.28. Runtime dependencies, including FastAPI, Uvicorn, Streamlit and APScheduler, are listed in `requirements.txt`.
+The user signs in using a Microsoft account. MSAL manages Microsoft authentication and authorization, while Microsoft Graph provides access to the authorized Outlook resources.
 
-For a local configuration, copy the template only if a local `.env` does not already exist.
+The dashboard maintains its own authenticated application session.
+
+### 2. Email Synchronization
+
+Microsoft Graph retrieves Outlook Inbox messages and subsequent mailbox changes.
+
+EmailOps stores email information in MySQL and maintains synchronization checkpoints to avoid repeatedly retrieving unchanged messages.
+
+### 3. Email Preprocessing
+
+Retrieved emails are cleaned and classified before extraction.
+
+The preprocessing stage preserves relevant information such as the email subject, sender, recipients, message body, receipt time, and conversation context.
+
+### 4. Task Extraction
+
+Eligible email content is submitted to Google Gemini when real-email extraction is explicitly enabled.
+
+Gemini identifies actionable responsibilities and returns structured task information, including:
+
+- Task title.
+- Task owner.
+- Deadline.
+- Priority.
+- Supporting evidence.
+- Review requirement.
+
+### 5. Task Validation
+
+The extracted response is validated using Pydantic schemas and Python business logic.
+
+Additional validation checks are performed for:
+
+- Task ownership.
+- Source evidence.
+- Deadline accuracy.
+- Priority classification.
+- Duplicate responsibilities.
+- Ambiguous or conditional obligations.
+
+Uncertain tasks can be directed to Needs Review rather than being automatically confirmed.
+
+### 6. Database Storage
+
+Validated personal tasks and processing outcomes are stored in MySQL.
+
+Database relationships associate tasks with their source emails and authenticated user.
+
+### 7. Dashboard Management
+
+The Streamlit dashboard communicates with the local FastAPI backend to display and manage tasks.
+
+Users can search, filter, edit, confirm, complete, or dismiss tasks.
+
+### 8. Background Automation
+
+APScheduler coordinates automatic email synchronization, reminder processing, priority refresh, and calendar reconciliation.
+
+When Outlook Calendar integration is authorized and enabled, eligible task deadlines are synchronized with managed calendar events.
+
+## Database Design
+
+EmailOps uses MySQL for persistent storage and SQLAlchemy ORM for database operations.
+
+The principal database entities represent:
+
+| Entity | Description |
+| --- | --- |
+| User | Microsoft account identity, application preferences, and synchronization state |
+| Email | Source email content, metadata, and processing information |
+| Task | Extracted responsibilities, ownership, deadlines, priority, and status |
+| Reminder | Deadline and overdue notifications |
+| Processing Log | Email extraction attempts and processing outcomes |
+| Calendar State | Calendar integration preferences and managed event information |
+
+Alembic maintains database schema revisions and supports controlled database upgrades.
+
+## Task Priority Classification
+
+EmailOps supports three priority levels.
+
+| Priority | Description |
+| --- | --- |
+| High | Explicitly urgent tasks or tasks with reliably established overdue, same-day, or next-day deadlines |
+| Normal | Standard tasks without overriding urgency or explicit low-priority instructions |
+| Low | Explicitly non-urgent tasks without an overriding near deadline |
+
+Automatic priority is refreshed according to the current date in Indian Standard Time.
+
+Users can manually override task priority. Manual priority selections remain effective until automatic priority is selected again.
+
+## Task Management Views
+
+| View | Description |
+| --- | --- |
+| Dashboard | Task metrics, summaries, and responsibilities requiring attention |
+| My Tasks | Confirmed personal tasks that remain pending |
+| Needs Review | Tasks requiring clarification or user confirmation |
+| Completed | Tasks marked as completed |
+| Discarded | Tasks dismissed by the user |
+
+## Installation and Setup
+
+### Prerequisites
+
+- Windows operating system.
+- Python.
+- MySQL Server.
+- Git.
+- Microsoft Outlook account.
+- Microsoft Entra application registration.
+- Google Gemini API key.
+
+The application is designed for local execution on Windows.
+
+### 1. Clone the Repository
+
+```cmd
+git clone https://github.com/varunmehta19/EmailOps.git
+cd EmailOps
+```
+
+Repository access is required if the repository is private.
+
+### 2. Create a Virtual Environment
+
+```cmd
+python -m venv .venv
+```
+
+Activate the virtual environment:
+
+```cmd
+.venv\Scripts\activate.bat
+```
+
+### 3. Install Dependencies
+
+```cmd
+python -m pip install -r requirements.txt
+```
+
+### 4. Configure Environment Variables
+
+Create a local environment configuration file using the provided template.
 
 ```cmd
 if not exist .env copy .env.example .env
 ```
 
-- MySQL uses `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD`.
-- Outlook sync uses `MICROSOFT_CLIENT_ID`, `MICROSOFT_AUTHORITY`, and `MICROSOFT_GRAPH_BASE_URL`. MSAL uses a Windows DPAPI-encrypted token cache under local application data.
-- An approved synthetic runner supplies its Gemini transport using local `GEMINI_API_KEY`. The extractor reads `GEMINI_MODEL` and `LLM_CALL_PAUSE_SECONDS` unless provided explicitly. Keep local credentials and token caches out of Git.
-- Set `ENABLE_REAL_EMAIL_EXTRACTION=true` to send eligible Outlook email and its extraction metadata to the Gemini Developer API through the normal workflow. This setting is the authorization. It requires no per-email approval or synthetic fixture. Set it to `false` to stop real-email transmission and retain synchronization, preprocessing, and synthetic testing. Missing or invalid values disable the real route. Start a new application process after changing `.env` so the new setting is loaded.
+Configure the required values in `.env`.
 
-### Database preparation and dashboard startup
+| Environment Variable | Purpose |
+| --- | --- |
+| DB_HOST | MySQL server hostname |
+| DB_PORT | MySQL server port |
+| DB_NAME | Application database name |
+| DB_USER | MySQL username |
+| DB_PASSWORD | MySQL password |
+| MICROSOFT_CLIENT_ID | Microsoft application client ID |
+| MICROSOFT_AUTHORITY | Microsoft authentication authority |
+| MICROSOFT_GRAPH_BASE_URL | Microsoft Graph API base URL |
+| GEMINI_API_KEY | Google Gemini API key |
+| GEMINI_MODEL | Gemini model used for extraction |
+| LLM_CALL_PAUSE_SECONDS | Delay between extraction requests |
+| ENABLE_REAL_EMAIL_EXTRACTION | Enables or disables real-email extraction |
 
-Use the guarded disposable server for verification. The Phase 3 head and the verified project revision are `e9d1b67a20c4`. Follow the [Windows CMD migration and recovery procedure](docs/PHASE_3_DATABASE_MIGRATION.md) for the disposable rehearsal or any separately approved project migration.
+Refer to `.env.example` for the complete configuration template.
+
+Do not commit the local `.env` file, credentials, API keys, or authentication tokens to version control.
+
+### 5. Configure Microsoft Authentication
+
+Register or configure an application in Microsoft Entra ID with the authentication settings required by EmailOps.
+
+The application uses delegated Microsoft Graph permissions for authorized account and email access.
+
+Outlook Calendar permissions are required separately when calendar integration is enabled.
+
+Configure the browser authentication redirect settings to match the application's local dashboard authentication workflow.
+
+### 6. Prepare the Database
+
+Create a dedicated MySQL database and configure its connection details in `.env`.
+
+For a newly created and correctly configured application database, apply the database migrations:
 
 ```cmd
-.venv\Scripts\python.exe -B tests\verification\disposable_mysql.py run -m alembic current
-rem For a fresh dedicated test schema, apply the migrations through the guard.
-.venv\Scripts\python.exe -B tests\verification\disposable_mysql.py run -m alembic upgrade head
-.venv\Scripts\python.exe -B tests\verification\disposable_mysql.py run -m alembic check
+.venv\Scripts\python.exe -B -m alembic upgrade head
 ```
 
-After the intended schema reaches the head, use a separate CMD window for each service. The API binds to `127.0.0.1:8765`. Open `http://localhost:8501/` so the browser uses the same host as the Microsoft callback. Stop each service with Ctrl+C.
+Verify the database revision:
+
+```cmd
+.venv\Scripts\python.exe -B -m alembic current
+```
+
+Check for database schema differences:
+
+```cmd
+.venv\Scripts\python.exe -B -m alembic check
+```
+
+For an existing database, verify the configured database target and create a backup before performing any migration.
+
+## Running the Application
+
+Open two separate Windows CMD terminals in the project directory.
+
+### Terminal 1: Start the Backend
 
 ```cmd
 .venv\Scripts\python.exe -B -m app.api_server
 ```
 
+The local backend runs at:
+
+```text
+http://127.0.0.1:8765
+```
+
+### Terminal 2: Start the Dashboard
+
 ```cmd
 .venv\Scripts\python.exe -B -m streamlit run dashboard.py
 ```
 
-- **Account and data.** Open `http://localhost:8501/` and select **Sign in with Microsoft**. The dashboard requires an application session tied to the verified existing Outlook identity in addition to the local DPAPI service credential. Signing out or restarting FastAPI requires a new dashboard sign-in. Outlook authorization, preferences and scheduled jobs remain independent. The CLI remains available independently. [Microsoft callback setup and acceptance](docs/PHASE_3_HANDOVER.md#microsoft-dashboard-sign-in)
-- **Task management.** Dashboard shows the live metrics and Requires attention. My Tasks lists confirmed pending actions with search, multiple deadline and priority selections, and sorting. Needs Review, Completed and Discarded have their own views. Edit opens inside the selected open task card. Save applies the changed fields and Cancel closes the form. An original Outlook link is available where the stored message link passes local validation.
-- **Sync and reminders.** The header shows the latest successful Graph sync in IST. Settings persist appearance, the automatic sync interval, and the two reminder preferences. New accounts default to five-minute sync with both reminders enabled. Manual sync remains available with automatic sync Off. Background extraction respects the provider's Retry-After and a 15-minute retry floor. The bell displays only the latest 9 AM IST batch, and read or clear actions apply to that batch.
-- **Troubleshooting.** Check the API with `curl http://127.0.0.1:8765/health`. If tasks remain unavailable, check the configured MySQL revision, the local API process and the cached Outlook account. A failed or partial sync preserves the previous successful timestamp unless Graph actually saved a new checkpoint.
+Open the dashboard in a web browser:
 
-### Sync, preprocessing and extraction
+```text
+http://localhost:8501/
+```
 
-Normal execution follows all Graph delta pages, saves changes, and preprocesses email. When enabled, it attempts every eligible pending or retryable record in the connected mailbox without a default email-count cap. Graph page size only controls pagination. The existing initial lookback, incremental checkpoint and checkpoint recovery still define the synchronization scope. An optional `--extract-limit` is available for diagnostics. Zero runs sync and preprocessing without outbound Gemini requests.
+Sign in using the authorized Microsoft account.
+
+To stop either service, press `Ctrl+C` in its terminal.
+
+### Backend Health Check
+
+```cmd
+curl http://127.0.0.1:8765/health
+```
+
+## Command-Line Interface
+
+EmailOps also supports email processing through its command-line interface.
+
+### Synchronize and Process Emails
 
 ```cmd
 .venv\Scripts\python.exe -B main.py
-.venv\Scripts\python.exe -B main.py --extraction-status
-.venv\Scripts\python.exe -B main.py --extract-limit 0
-.venv\Scripts\python.exe -B main.py --show-extraction-details
-.venv\Scripts\python.exe -B main.py --include-history
-.venv\Scripts\python.exe -B main.py --email-id EMAIL_ID
-.venv\Scripts\python.exe -B main.py --preprocess-only 1
 ```
 
-- Normal execution processes successfully preprocessed pending emails, including previously stored mail, and automatically retries records with retryable failures. `--include-history` deliberately reconsiders other failed records, and `--email-id EMAIL_ID` selects one eligible stored record from the connected mailbox. Both options still sync under the current mailbox.
-- The real-email validator resolves each task's owner in order from the explicit assignment, a personal commitment by the sender or identifiable original author of a renewed request, a greeting or direct address, and finally the sole direct To recipient. Exact evidence comes from the task's message or verified recipient metadata. CC and ambiguous identities supply no fallback. Review clears only when a straightforward standalone task provides enough evidence to attribute the flag to missing ownership.
-- Sync checks Inbox delta IDs and existing local IDs in Graph metadata batches of up to 20. It fetches bodies only for verified Inbox changes. An Inbox removal can reflect a folder move. Moves within the active primary mailbox preserve the local record. Confirmed Deleted Items and recoverable deletions purge the email, processing logs, associated tasks and reminders in one transaction. Graph can still resolve hard-deleted messages in Purges. EmailOps checks that folder's ancestry against the verified Recoverable Items root. A verified personal mailbox's item-specific `ErrorItemNotFound` also triggers purging. Other mailboxes defer that response because a move to a separate Online Archive can change its ID. [Microsoft Graph delta semantics](https://learn.microsoft.com/en-us/graph/api/message-delta?view=graph-rest-1.0) · [Recoverable Items folders](https://learn.microsoft.com/en-us/exchange/security-and-compliance/recoverable-items-folder/recoverable-items-folder) · [Immutable message IDs](https://learn.microsoft.com/en-us/graph/outlook-immutable-id)
-- Every real extraction path checks the current message location again immediately before each Gemini attempt. Unknown locations defer processing, and unresolved Inbox changes keep the previous checkpoint for retry. A restored email rediscovered in the Inbox can be extracted again. Reconciliation runs when EmailOps runs, and Outlook changes can race Graph reads or outbound requests. Local deletion cannot withdraw content already sent to Gemini.
-- Successful task and empty results both mark the row processed, with separate outcome log entries. Invalid responses, blocked contexts and other failures are recorded separately. Existing pacing, timeouts and bounded retries apply to each extraction. Exhausted transient errors, rate limits and account-level provider failures pause the run and leave remaining work eligible for a subsequent normal execution. The sync checkpoint and email rows are already saved when Gemini runs.
-- The email row is locked through the outbound attempt and outcome commit. Concurrent workers skip claimed rows and successful, unchanged rows are not selected again. Input changes invalidate preprocessing and reset extraction eligibility. A crash or uncertain network failure between provider execution and the outcome commit can still cause a repeat provider call.
-- The command with `--show-extraction-details` prints private source data, the outbound context, raw and parsed output, measured attempts, and field changes to the local console. Use it only where that display is appropriate. Ordinary application logs omit bodies, task contents, secrets and provider error bodies. The credential check is a safeguard for configured secrets and recognized patterns, not general private-data redaction.
-
-### Tests and database verification
-
-Start the dedicated disposable server and migrate its test schema as described above. The launcher verifies its database name, loopback port and data directory before running each command. MySQL tests use synthetic data and the provider calls are mocked. Use a fresh `--phase3-temp` name on each run.
+### View Extraction Status
 
 ```cmd
-.venv\Scripts\python.exe -B tests\verification\disposable_mysql.py run -m pytest -q -ra -p no:cacheprovider --phase3-temp=pytest-readme-first-run
-.venv\Scripts\python.exe -B tests\verification\disposable_mysql.py run tests\run_browser_integration.py
-.venv\Scripts\python.exe -B tests\verification\disposable_mysql.py run tests\run_browser_auth.py
+.venv\Scripts\python.exe -B main.py --extraction-status
 ```
 
-With Edge and the optional Playwright 1.66.0 verification dependency installed, the guarded disposable harness can run `tests\run_browser_integration.py`. It starts FastAPI and Streamlit on loopback with fake Graph and Gemini providers. For the exact verification commands and recovery procedure, see the [Phase 3 handover](docs/PHASE_3_HANDOVER.md).
+### Synchronize Without AI Extraction
 
-Task 106 collected and passed **408 tests**, including **all six MySQL integration tests**, with zero failures, skips, deselections, or pytest warnings. The database revision and Alembic head were both `b8f63a2d901e`. Alembic found no schema drift. Integration and security checks used local probes and mocks, with zero live Gemini or Outlook calls. [Detailed verification and commands](docs/PHASE_2_PROGRESS.md#task-106-verification-approved)
+```cmd
+.venv\Scripts\python.exe -B main.py --extract-limit 0
+```
 
-The uncapped Task 110 workflow passed **430 tests** and processed six pending emails in live verification. An uncapped repeat sent zero Gemini requests. [Task 110 live verification](docs/PHASE_2_PROGRESS.md#uncapped-normal-execution-and-live-repeat)
+### Limit Extraction Processing
 
-The final Task 110 run collected and passed **482 tests**, including the six original MySQL integration tests. Offline replay resolved all three missing task owners across six saved responses. The live round verified greeting and direct-address ownership, removal of seven stored emails and ten logs, and an uncapped repeat with zero Gemini requests. Explicit assignment precedence, sender commitment, sole To fallback and deletion before first storage were verified by automated tests. The approved closure required no further live runs. [Final verification](docs/PHASE_2_PROGRESS.md#task-110-closure-and-phase-2-lock)
+```cmd
+.venv\Scripts\python.exe -B main.py --extract-limit 5
+```
 
-### Offline evaluation
+### Reconsider Previously Failed Extraction Records
 
-The evaluator reads saved predictions keyed by case ID and a versioned labelled corpus. It preserves original strict scores and supports conservative and improved scores through `--compare`. The improved evaluator uses conservative action and evidence matching, preserves one-to-one matching, recognizes unambiguous source-supported owner aliases, and scores complete action scope separately. Ambiguous semantic comparisons can go to manual review. A missing prediction stays distinct from an explicit empty result.
+```cmd
+.venv\Scripts\python.exe -B main.py --include-history
+```
 
-Inspect the CLI without replaying an evaluation.
+### Process a Specific Eligible Email
+
+```cmd
+.venv\Scripts\python.exe -B main.py --email-id EMAIL_ID
+```
+
+### View Extraction Evaluation Options
 
 ```cmd
 .venv\Scripts\python.exe -B -m app.extraction_evaluation --help
 ```
 
-The version 1 corpus and saved predictions are in `data/synthetic_emails/`. The historical replay is on hold. [Historical scoring and manual assessment](docs/PHASE_2_EVALUATION_REVIEW.md)
+Real-email extraction requires explicit enablement in the local configuration.
 
-## Evaluation history
+## Outlook Calendar Integration
 
-| Stage | Result |
+EmailOps can synchronize eligible personal task deadlines with Outlook Calendar after the user grants the required permissions and enables the integration.
+
+The calendar integration supports:
+
+- Date-only task deadlines.
+- Deadlines with specific times.
+- Automatic creation of managed appointments.
+- Updates following task deadline changes.
+- Reconciliation following task completion or dismissal.
+- Previous-day reminder scheduling with a 9:00 AM IST target.
+- Independent background calendar reconciliation.
+
+Calendar operations are restricted to events managed by EmailOps. Unrelated calendar events are not intended to be modified or removed.
+
+Actual native reminder delivery depends on Outlook and the user's notification settings.
+
+## Security and Privacy
+
+EmailOps incorporates several security and privacy safeguards:
+
+- Microsoft OAuth 2.0 authentication.
+- Delegated Microsoft Graph permissions.
+- Windows DPAPI protection for local authentication credentials.
+- Authenticated dashboard sessions.
+- Protected local backend API.
+- Loopback-only backend access.
+- Environment-based credential configuration.
+- Account-scoped email and task operations.
+- Structured AI response validation.
+- Separation of trusted extraction instructions from untrusted email content.
+- Credential-pattern checks before eligible email extraction.
+- Restricted synthetic extraction using approved fixtures and integrity checks.
+- Sanitized application logging.
+- Explicit enablement of real-email extraction.
+- Separate authorization for Outlook Calendar operations.
+
+When real-email extraction is enabled, eligible email content and associated extraction metadata are transmitted to the Gemini API for processing.
+
+Credential-pattern checks are safeguards and do not guarantee removal of all sensitive information.
+
+Disabling real-email extraction prevents new real-email transmission through the extraction workflow while retaining local synchronization and preprocessing functionality.
+
+## Error Handling and Reliability
+
+The application includes mechanisms for handling:
+
+- Microsoft Graph API failures.
+- Network interruptions.
+- Gemini API rate limits.
+- Temporary provider unavailability.
+- Invalid structured responses.
+- Database transaction failures.
+- Duplicate extraction attempts.
+- Concurrent background operations.
+- Interrupted processing and recovery.
+- Expired dashboard sessions.
+- Calendar synchronization failures.
+
+Bounded retries, provider cooldown handling, database transactions, synchronization checkpoints, and processing-state tracking help maintain consistent application behavior.
+
+## Testing and Verification
+
+EmailOps uses pytest for automated testing and includes dedicated integration and verification utilities.
+
+The test suite covers:
+
+- Email cleaning and classification.
+- Outlook synchronization.
+- Email deletion handling.
+- AI extraction and response validation.
+- Task ownership resolution.
+- Deadline and priority calculation.
+- Duplicate prevention.
+- Task lifecycle management.
+- Authentication and session management.
+- Backend API security.
+- Dashboard interactions.
+- Reminder generation.
+- Outlook Calendar integration.
+- Background scheduling.
+- Database migrations.
+- Concurrency and recovery.
+
+### Verified Results
+
+| Verification Area | Result |
 | --- | --- |
-| Tasks 95–100 | Added local context, typed extraction, the synthetic safety gate, logging and mocked end-to-end checks. The approved single-fixture live test returned the two expected tasks. |
-| Tasks 101–103 | Established the 50-email benchmark. The original strict Task 103 baseline was **95.45% task F1** and **39/50 exact emails**. |
-| Tasks 104–105 | Compared tuned prompts on the original corpus and added a 14-email holdout. An architecture pilot introduced local evidence and deadline checks. A separate five-email comparison tested three prompt configurations and led to retaining Configuration C for the later experiment. |
-| Local accuracy follow-up | Preserved strict and conservative scores while improving action-scope evaluation and local date, priority and evidence handling. Historical exact and manual scores remain separate from the later live comparison. |
-| Ten-email experiment | Gemini 3.8 Flash completed **10/10**, with **10/10 valid structured outputs**, **8/8 actionable tasks detected**, and **2/2 non-actionable emails correctly rejected**. Manual exact accuracy was **9/10 raw** and **10/10 after Python validation**. All eight final tasks had correct scope, owner, deadline, priority, and review status. Flash-Lite completed **2/10**, both correct, before repeated HTTP 503 responses stopped its run. The two shared successes do not establish a model accuracy advantage. |
-| Task 106 priority refinement | Offline revalidation reproduced all ten saved Flash final results unchanged. |
+| Automated regression tests | 826 passed |
+| Database migration verification | Passed |
+| Migration upgrade and downgrade rehearsals | Passed |
+| Alembic schema consistency | No detected drift |
 
-The four evaluation cohorts contain **79 distinct synthetic emails** across several iterations. They comprise 50 original, 14 holdout, five comparison, and ten simple cases. The 100% semantic result describes the ten simple emails completed by Gemini 3.8 Flash under the tested configuration. [Phase 2 experiment details](docs/PHASE_2_PROGRESS.md)
+These results were recorded at the last verified functional baseline.
 
-## Limitations and deferred work
+Automated verification includes synthetic data, mocked external providers, isolated database operations, and integration tests. These results do not imply that every possible real-world email or external service condition has been tested.
 
-- Historical offline analysis, reference-label conflicts, and complex-email deadline regressions remain unresolved. Complex threads, ambiguous timing, and missing context can still produce incomplete or uncertain tasks.
-- Provider availability can interrupt extraction. Flash-Lite's remaining eight simple cases will stay unrun. Flash-Lite remains the default and no more Phase 2 live testing is planned.
-- Real Outlook extraction uses the explicit opt-in. The latest Phase 3 implementation was verified using synthetic data and fake providers. Calendar integration and automatic model fallback remain deferred.
-- Cross-email reconciliation requires an unambiguous original action in a verified same-sender thread. Explicit reminders can reuse the original obligation when the complete request, grounded action, ownership and resolved dates match. Ambiguous cases remain separate or require user review. Historical task backfill remains deferred.
-- The extensive offline extraction accuracy review and the separately approved local and GitHub cleanup remain due at full-project completion. [Final-project obligations](docs/PHASE_3_HANDOVER.md#limitations-and-final-project-carry-forwards)
+### Running the Test Suite
+
+Database integration tests must use the dedicated disposable MySQL verification environment rather than the application database.
+
+Prepare the isolated test schema:
+
+```cmd
+.venv\Scripts\python.exe -B tests\verification\disposable_mysql.py run -m alembic upgrade head
+```
+
+Run the automated tests:
+
+```cmd
+.venv\Scripts\python.exe -B tests\verification\disposable_mysql.py run -m pytest -q -ra -p no:cacheprovider --phase3-temp=pytest-readme-first-run
+```
+
+Use a fresh temporary verification name for subsequent runs.
+
+### Browser Integration Testing
+
+With the required optional browser testing dependencies installed, run:
+
+```cmd
+.venv\Scripts\python.exe -B tests\verification\disposable_mysql.py run tests\run_browser_integration.py
+```
+
+Authentication browser verification:
+
+```cmd
+.venv\Scripts\python.exe -B tests\verification\disposable_mysql.py run tests\run_browser_auth.py
+```
+
+## AI Extraction Evaluation
+
+The project includes labelled synthetic email datasets and offline evaluation utilities.
+
+Evaluation scenarios include:
+
+- Single-task emails.
+- Multiple-task emails.
+- Multiple task owners.
+- Absolute and relative deadlines.
+- Explicit urgency.
+- Missing deadlines.
+- Ambiguous ownership.
+- Forwarded messages.
+- Quoted email conversations.
+- Conditional responsibilities.
+- Duplicate requests.
+- Non-actionable messages.
+
+The synthetic datasets and saved evaluation results are available in:
+
+```text
+data/synthetic_emails/
+```
+
+Historical extraction experiments were conducted across multiple synthetic email cohorts. The original 50-email benchmark recorded a task-level F1 score of 95.45% under its strict evaluation method.
+
+This is a historical benchmark result, not a guaranteed accuracy rate for all real-world emails or the current production workflow.
+
+## Limitations
+
+- AI-generated task extraction may occasionally miss or misinterpret responsibilities.
+- Complex email threads and ambiguous language may require manual review.
+- Extraction depends on Gemini API availability and usage limits.
+- Email and calendar synchronization depend on Microsoft Graph availability.
+- Attachment contents are not directly analyzed.
+- Calendar integration requires appropriate Microsoft authorization.
+- Background automation requires the local backend to remain running.
+- The application is designed for local personal task management using one connected Outlook account.
+- Automatic switching between AI models is not currently implemented.
+- Native Outlook reminder delivery and additional live-service scenarios require further controlled verification.
+
+## Future Enhancements
+
+Potential future improvements include:
+
+- Further extraction accuracy improvements for complex emails.
+- AI model fallback and enhanced provider recovery.
+- Expanded real-world extraction evaluation.
+- Attachment content analysis.
+- Support for additional email providers.
+- Multi-account task management.
+- Expanded deployment options.
+
+## Author
+
+**Varun Mehta**
+
+## Conclusion
+
+EmailOps demonstrates the integration of artificial intelligence, natural language processing, email automation, backend development, relational databases, and interactive dashboard technologies.
+
+By converting email-based responsibilities into structured personal tasks, the system helps users organize their work, monitor deadlines, and manage actionable information more efficiently.
