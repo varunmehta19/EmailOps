@@ -1,4 +1,4 @@
-# EmailOps: An AI-Assisted System for Automated Email-to-Task Extraction, Follow-up Tracking and Smart Reminders
+# EmailOps: An AI-Assisted System for Automated Email-to-Task Extraction, Follow-up Tracking, and Smart Reminders
 
 EmailOps is an AI-powered personal task management system that extracts actionable tasks from Microsoft Outlook emails and organizes them into a centralized dashboard.
 
