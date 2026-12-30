@@ -1,8 +1,13 @@
+
 """Server-side API client for the local Streamlit dashboard."""
 
+import ssl
 from datetime import datetime, time
+from functools import lru_cache
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import certifi
 import httpx
 import streamlit as st
 
@@ -11,6 +16,16 @@ from app.local_api_security import API_HOST, API_PORT, API_TOKEN_HEADER, local_a
 
 
 API_URL = f"http://{API_HOST}:{API_PORT}"
+
+
+@lru_cache(maxsize=1)
+def _local_ssl_context() -> ssl.SSLContext:
+    """Reuse a verified SSL context to avoid repeated certificate loading."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_verify_locations(
+        cadata=Path(certifi.where()).read_text(encoding="ascii")
+    )
+    return context
 
 
 class DashboardUnavailable(RuntimeError):
@@ -25,7 +40,12 @@ def api_call(path: str, method: str = "GET", **options) -> dict:
         headers = {API_TOKEN_HEADER: token}
         if session := st.context.cookies.get(COOKIE):
             headers[SESSION_HEADER] = session
-        with httpx.Client(base_url=API_URL, trust_env=False, timeout=5) as client:
+        with httpx.Client(
+            base_url=API_URL,
+            trust_env=False,
+            timeout=5,
+            verify=_local_ssl_context(),
+        ) as client:
             reply = client.request(method, path, headers=headers, **options)
             reply.raise_for_status()
             payload = reply.json()
